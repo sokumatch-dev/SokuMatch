@@ -211,12 +211,14 @@ def _swr_config(game,ident,giuroll_sha,*,safe_mode=False,isolate_ap=False):
     if list(registered.items())!=list({"sokurankgiuroll":gr,**active,"sokurank":mod}.items()):raise ValueError("SWRSToys registration mismatch")
     return raw,gr,mod,registered,disabled
 
-def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,trusted_winmm=None,stopped=assert_game_stopped,stock_giuroll=False,safe_mode=False,compat_copy=False,copy_progress=None,isolate_ap=False,default_ini=False):
+def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,trusted_winmm=None,stopped=assert_game_stopped,stock_giuroll=False,safe_mode=False,compat_copy=False,copy_progress=None,isolate_ap=False,default_ini=False,selective_approval=None):
     game=validate_game(game);source=game;root=game.parent;sessions=Path(sessions).resolve()
     from . import modloader as ml
     from . import modloader_tx as mtx
     stopped();recover_direct(sessions,stopped=stopped)
     json_mode=ml.detected(root)
+    if selective_approval is not None and not json_mode:
+        raise ValueError("一時除外はSokuModLoader環境専用です")
     if json_mode:
         if not swrstoys or compat_copy:raise ValueError("SokuModLoader専用起動方式が必要です")
         ml.check_loader(root)
@@ -235,7 +237,7 @@ def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,tru
     if win and (not swrstoys or win[1]!=trusted_winmm):raise ValueError("既存winmm.dllの確認が必要です")
     ident=uuid.uuid4().hex
     config=None
-    json_config=ml.session_config(root,ident,allowed_hashes()|{giuroll_hash},safe=safe_mode,isolate_ap=isolate_ap) if json_mode else None
+    json_config=ml.session_config(root,ident,allowed_hashes()|{giuroll_hash},safe=safe_mode,isolate_ap=isolate_ap,selective_approval=selective_approval) if json_mode else None
     if compat_copy:
         if not swrstoys:raise ValueError("専用コピーはSWRSToys環境専用です")
         from .compat_copy import copy_game
@@ -311,12 +313,21 @@ def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,tru
             add(Path("d3d9.dll"),Path(proxy).read_bytes());record.update(giuroll=str(ipc/"giuroll.dll"),disabled_count=0)
         record["proxy"]=str(ml.entry(root,"d3d9.dll") if json_mode else root/"d3d9.dll")
         record["load_hashes"]={p:digest(p) for p in [record["proxy"],*record["modules"].values(),*([str(win[0])] if win else [])]}
+        if selective_approval is not None:
+            # Verify captured hashes against the exact approved active binaries.
+            expected={str(root/rel):h for _,rel,h in selective_approval.active_hashes}
+            expected[record["proxy"]]=selective_approval.proxy_sha256
+            if win:
+                expected[str(win[0])]=selective_approval.winmm_sha256
+            if any(record["load_hashes"].get(p)!=h for p,h in expected.items()):
+                raise ValueError("承認後にMOD DLLが変更されました")
+            record["selective_excluded"]=[{"file":p,"reason":r} for p,r in selective_approval.blocked]
         write_json(journal,record)
         if default_ini:_install_ini(session,root,record,raw,original_hash)
         if json_mode:
             # Replan against the original settings after staging, to catch a
             # MOD change between read-only classification and hash capture.
-            if ml.session_config(root,ident,allowed_hashes()|{giuroll_hash},safe=safe_mode,isolate_ap=isolate_ap)!=json_config:
+            if ml.session_config(root,ident,allowed_hashes()|{giuroll_hash},safe=safe_mode,isolate_ap=isolate_ap,selective_approval=selective_approval)!=json_config:
                 raise ValueError("MOD構成が起動準備中に変更されました")
             mtx.install(session,root,record,stopped=stopped)
         return session
@@ -334,6 +345,15 @@ def launch_direct(session,*,lan_test=False,display_mode="original"):
         ml.check_loader(game.parent)
         staged=verify_prepared(session,game.parent,record)
         ml.verify_registration(game.parent,record,staged)
+        # A new root proxy can be loaded outside the JSON registration list.
+        root=game.parent
+        if {p.name.casefold() for p in root.iterdir()} & (EXTRA_PROXIES-{"winmm.dll"}):
+            raise ValueError("追加プロキシDLLが起動前に変更されました")
+        current_win=winmm_candidate(root)
+        recorded_win={p:h for p,h in record["load_hashes"].items()
+                      if Path(p).parent==root and Path(p).name.casefold()=="winmm.dll"}
+        if recorded_win!=({str(current_win[0]):current_win[1]} if current_win else {}):
+            raise ValueError("winmm.dllが起動前に変更されました")
     else:
         ml.require_legacy_loader(game.parent)
         if ml.present(ml.entry(game.parent,ml.LOCK_NAME)):raise ValueError("SokuModLoader設定復旧が必要です")

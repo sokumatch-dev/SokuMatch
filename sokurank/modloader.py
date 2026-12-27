@@ -1,9 +1,11 @@
 """SokuModLoader settings planning. Never execute a loader during detection."""
 import json
+import hashlib
+from dataclasses import dataclass
 import re
 import stat
 from pathlib import Path, PureWindowsPath
-from .swrstoys import checked, pe_x86, name_is_giuroll
+from .swrstoys import checked, pe_x86, name_is_giuroll, sha, winmm_candidate, EXTRA_PROXIES
 from .recovery import read_small
 
 LIMIT = 128 * 1024
@@ -204,8 +206,9 @@ def plan(root, *, safe=False, hashes=None, isolate_ap=False):
                     st = f.stat()
                     identity = (st.st_dev, st.st_ino)
                     if st.st_nlink != 1 or identity in identities:
-                        raise ValueError("DLL alias")
-                    identities.add(identity)
+                        decision, reason = "block", "unsafe_dll_alias"
+                    else:
+                        identities.add(identity)
             except (OSError, ValueError):
                 decision, reason = "block", "missing_or_invalid_dll"
         # Keep disabled registrations (including stale missing files) with
@@ -221,10 +224,60 @@ def plan(root, *, safe=False, hashes=None, isolate_ap=False):
     data["modules"] = staged
     return original, data, rows, active, disabled
 
-def session_config(root, ident, hashes, *, safe=False, isolate_ap=False):
-    original, data, rows, active, disabled = plan(root, safe=safe, hashes=hashes, isolate_ap=isolate_ap)
-    if any(r["decision"] == "block" for r in rows.values()):
-        raise ValueError("MOD構成の要確認: " + " / ".join(r["file"] + " (" + r["reason"] + ")" for r in rows.values() if r["decision"] == "block"))
+# A one-launch, in-memory consent. Never accept a saved list of mod indices:
+# the same index can refer to a different DLL after a configuration change.
+SELECTIVE_REASONS = frozenset({"missing_or_invalid_dll", "known_hook_conflict"})
+
+@dataclass(frozen=True)
+class SelectiveApproval:
+    root: str
+    original_sha256: str
+    ini_sha256: str | None
+    proxy_sha256: str
+    winmm_sha256: str | None
+    isolate_ap: bool
+    rows: tuple
+    active_hashes: tuple
+    blocked: tuple
+
+def _approval_snapshot(root, result, isolate_ap):
+    root = Path(root)
+    original, _, rows, active, _ = result
+    blocked = tuple((r["file"], r["reason"]) for r in rows.values() if r["decision"] == "block")
+    if not blocked or any(reason not in SELECTIVE_REASONS for _, reason in blocked):
+        raise ValueError("安全に一時除外できないMOD構成です。MOD構成診断を確認してください。")
+    extra = {p.name.casefold() for p in root.iterdir()} & (EXTRA_PROXIES - {"winmm.dll"})
+    if extra:
+        raise ValueError("未検証の追加プロキシDLL: " + ", ".join(sorted(extra)))
+    prior_ini = snapshot(entry(root, INI_NAME))
+    win = winmm_candidate(root)
+    return SelectiveApproval(str(root.resolve()), hashlib.sha256(original).hexdigest(),
+        None if prior_ini is None else hashlib.sha256(prior_ini).hexdigest(),
+        sha(entry(root, "d3d9.dll")), None if win is None else win[1], bool(isolate_ap),
+        tuple((r["key"], r["file"], r["decision"], r["reason"]) for r in rows.values()),
+        tuple((k, p.as_posix(), sha(root / p)) for k, p in active.items()), blocked)
+
+def selective_candidate(root, *, hashes=None, isolate_ap=False):
+    """Read-only proposal; the caller must obtain explicit UI consent."""
+    result = plan(root, hashes=hashes, isolate_ap=isolate_ap)
+    if not any(r["decision"] == "block" for r in result[2].values()):
+        return None
+    return _approval_snapshot(root, result, isolate_ap)
+
+def session_config(root, ident, hashes, *, safe=False, isolate_ap=False, selective_approval=None):
+    result = plan(root, safe=safe, hashes=hashes, isolate_ap=isolate_ap)
+    original, data, rows, active, disabled = result
+    blocked = [r for r in rows.values() if r["decision"] == "block"]
+    if selective_approval is not None:
+        if safe or not isinstance(selective_approval, SelectiveApproval):
+            raise ValueError("一時除外の承認が不正です")
+        if not blocked or _approval_snapshot(root, result, isolate_ap) != selective_approval:
+            raise ValueError("承認後にMOD構成が変更されました。再診断してください。")
+        # plan() already marks every blocked registration disabled in the
+        # staged JSON only. Count these in the journal; original bytes stay intact.
+        disabled.update({r["key"]: relative(r["file"]) for r in blocked})
+    elif blocked:
+        raise ValueError("MOD構成の要確認: " + " / ".join(r["file"] + " (" + r["reason"] + ")" for r in blocked))
     # Use the real directory spelling, as SokuModLoader discovers it.
     base = Path(entry(root, "modules").name) / ("SokuRankSession-" + ident)
     gr, mod = base / "giuroll.dll", base / "SokuRankModule.dll"

@@ -192,6 +192,174 @@ class ModLoaderTests(unittest.TestCase):
         self.cleanup(run)
         self.original_check()
 
+    def add_selective_conflicts(self):
+        # Synthetic fixture, not the user's diagnostic or executable files.
+        self.modules["modules\\Missing.dll"] = {"enabled": True, "priority": 9, "extra": "keep"}
+        self.modules["modules\\InGameHostlist.dll"] = {"enabled": True, "priority": 4}
+        pe(self.root / "modules/InGameHostlist.dll")
+        self.original = json.dumps({"modules":self.modules,"some_option":3},indent=4).encode()
+        self.cfg.write_bytes(self.original)
+
+    def test_selective_exclusion_only_confirmed_and_restores(self):
+        self.add_selective_conflicts()
+        proposal = ml.selective_candidate(self.root)
+        report=preflight(self.game)
+        self.assertFalse(report["ready"])
+        self.assertTrue(report["selective_exclusion_available"])
+        self.assertEqual(set(proposal.blocked), {
+            ("modules/Missing.dll", "missing_or_invalid_dll"),
+            ("modules/InGameHostlist.dll", "known_hook_conflict")})
+        self.original_check()
+        with self.assertRaisesRegex(ValueError,"要確認"):
+            self.prepare()
+        run = self.prepare(selective_approval=proposal)
+        now = ml.parse(self.cfg.read_bytes())["modules"]
+        self.assertEqual(now["modules\\PracticeEx.dll"],self.modules["modules\\PracticeEx.dll"])
+        self.assertEqual(now["modules\\Missing.dll"],{"enabled":False,"priority":9,"extra":"keep"})
+        self.assertFalse(now["modules\\InGameHostlist.dll"]["enabled"])
+        self.assertTrue(now["modules\\Autopunch\\Autopunch.dll"]["enabled"])
+        record = d._record(run)
+        self.assertEqual(len(record["selective_excluded"]),2)
+        self.assertEqual(len([v for v in now.values() if v["enabled"]]),4)
+        self.fake_ini(run)
+        d.recover_direct(self.sessions,stopped=lambda:None)
+        self.original_check()
+        self.assertTrue((self.root/"modules/InGameHostlist.dll").is_file())
+        self.assertFalse((self.root/"modules/Missing.dll").exists())
+
+    def test_selective_23_registration_shape(self):
+        self.modules={}
+        for i in range(12):
+            key=f"modules/Good{i}.dll"
+            pe(self.root/key)
+            self.modules[key]={"enabled":True}
+        for i in range(6):
+            self.modules[f"modules/Missing{i}.dll"]={"enabled":True}
+        for key in ("modules/InGameHostlist.dll","modules/giuroll.dll","modules/giuroll_ui.dll"):
+            pe(self.root/key)
+            self.modules[key]={"enabled":True}
+        for i in range(2):
+            self.modules[f"modules/Disabled{i}.dll"]={"enabled":False}
+        self.original=json.dumps({"modules":self.modules}).encode()
+        self.cfg.write_bytes(self.original)
+        report=preflight(self.game)
+        from collections import Counter
+        self.assertEqual(Counter(r["decision"] for r in report["modules"]),{"keep":12,"skip":4,"block":7})
+        proposal=ml.selective_candidate(self.root)
+        self.assertEqual(len(proposal.blocked),7)
+        run=self.prepare(selective_approval=proposal)
+        self.assertEqual(sum(v["enabled"] for v in ml.parse(self.cfg.read_bytes())["modules"].values()),14)
+        self.cleanup(run)
+        self.original_check()
+
+    def test_selective_race_after_staging_restores(self):
+        self.add_selective_conflicts()
+        proposal=ml.selective_candidate(self.root)
+        real=d._new_file
+        def mutate(path,data):
+            real(path,data)
+            if Path(path).name=="SokuRankModule.dll":
+                with (self.root/"modules/PracticeEx.dll").open("ab") as f:f.write(b"raced")
+        with patch.object(d,"_new_file",side_effect=mutate),self.assertRaisesRegex(ValueError,"変更"):
+            self.prepare(selective_approval=proposal)
+        self.original_check()
+
+    def test_selective_new_proxy_after_preparation_blocks_launch(self):
+        self.add_selective_conflicts()
+        run=self.prepare(selective_approval=ml.selective_candidate(self.root))
+        extra=self.root/"version.dll"
+        pe(extra)
+        with patch.object(d,"assert_game_stopped"),patch.object(d.subprocess,"Popen") as popen:
+            with self.assertRaisesRegex(ValueError,"プロキシ"):
+                d.launch_direct(run)
+            popen.assert_not_called()
+        self.cleanup(run)
+        self.original_check()
+        self.assertTrue(extra.exists())
+
+    def test_selective_winmm_requires_separate_hash_and_rechecks(self):
+        from sokurank.swrstoys import winmm_candidate
+        self.add_selective_conflicts()
+        # Copy an existing fixture DLL only to validate PE metadata; never execute it.
+        win=self.root/"winmm.dll"
+        shutil.copyfile(s.VENDOR/"giuroll.dll",win)
+        proposal=ml.selective_candidate(self.root)
+        self.assertIsNotNone(proposal.winmm_sha256)
+        with self.assertRaisesRegex(ValueError,"winmm.dll"):
+            self.prepare(selective_approval=proposal)
+        self.original_check()
+        run=self.prepare(selective_approval=proposal,trusted_winmm=winmm_candidate(self.root)[1])
+        with win.open("ab") as f:f.write(b"changed")
+        with patch.object(d,"assert_game_stopped"),patch.object(d.subprocess,"Popen") as popen:
+            with self.assertRaisesRegex(ValueError,"winmm.dll"):
+                d.launch_direct(run)
+            popen.assert_not_called()
+        self.cleanup(run)
+        self.original_check()
+        self.assertTrue(win.exists())
+
+    def test_selective_no_candidate_for_healthy_configuration(self):
+        self.assertIsNone(ml.selective_candidate(self.root))
+
+    def test_selective_new_block_or_reordered_config_rejected(self):
+        self.add_selective_conflicts()
+        proposal=ml.selective_candidate(self.root)
+        self.modules["modules\\NewMissing.dll"]={"enabled":True}
+        edited=json.dumps({"modules":self.modules}).encode()
+        self.cfg.write_bytes(edited)
+        with self.assertRaisesRegex(ValueError,"変更"):
+            self.prepare(selective_approval=proposal)
+        self.assertEqual(self.cfg.read_bytes(),edited)
+        self.assertFalse(self.sessions.exists())
+
+    def test_selective_missing_dll_appears_before_launch(self):
+        self.add_selective_conflicts()
+        proposal=ml.selective_candidate(self.root)
+        pe(self.root/"modules/Missing.dll")
+        with self.assertRaisesRegex(ValueError,"変更"):
+            self.prepare(selective_approval=proposal)
+        self.original_check()
+
+    def test_selective_active_dll_or_loader_change_rejected(self):
+        self.add_selective_conflicts()
+        for path in (self.root/"modules/PracticeEx.dll",self.proxy):
+            proposal=ml.selective_candidate(self.root)
+            with path.open("ab") as f:f.write(b"changed")
+            with self.assertRaisesRegex(ValueError,"変更"):
+                self.prepare(selective_approval=proposal)
+            self.original_check()
+
+    def test_selective_approval_not_valid_for_safe_mode_or_other_policy(self):
+        self.add_selective_conflicts()
+        proposal=ml.selective_candidate(self.root)
+        for options in ({"safe_mode":True},{"isolate_ap":True}):
+            with self.assertRaises(ValueError):
+                self.prepare(selective_approval=proposal,**options)
+            self.original_check()
+
+    def test_selective_reserved_priority_or_hardlink_is_not_approvable(self):
+        self.add_selective_conflicts()
+        self.modules["modules\\PracticeEx.dll"]["priority"]=2147483647
+        self.cfg.write_bytes(json.dumps({"modules":self.modules}).encode())
+        with self.assertRaisesRegex(ValueError,"一時除外できない"):
+            ml.selective_candidate(self.root)
+        self.modules["modules\\PracticeEx.dll"]["priority"]=12
+        os.link(self.root/"modules/PracticeEx.dll",self.root/"modules/Hardlink.dll")
+        self.cfg.write_bytes(json.dumps({"modules":self.modules}).encode())
+        with self.assertRaisesRegex(ValueError,"一時除外できない"):
+            ml.selective_candidate(self.root)
+
+    def test_selective_failure_after_install_restores_original(self):
+        self.add_selective_conflicts()
+        proposal=ml.selective_candidate(self.root)
+        real=tx.install
+        def fail(*args,**kw):
+            real(*args,**kw)
+            raise OSError("interrupted after replace")
+        with patch.object(tx,"install",side_effect=fail),self.assertRaises(OSError):
+            self.prepare(selective_approval=proposal)
+        self.original_check()
+
     def test_external_edit_never_overwritten_without_confirmation(self):
         run = self.prepare()
         amended = b'{"modules":{}}'

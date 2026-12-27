@@ -75,6 +75,13 @@ def preflight(game,*,safe=False,use_swrstoys=True,hashes=None,isolate_ap=False):
             result["modules"]=list(rows.values())
             result["blocked"] += [r["key"]+": "+r["reason"] for r in rows.values() if r["decision"]=="block"]
     except (OSError,ValueError,struct.error):result["blocked"].append("game_or_swrstoys_invalid")
+    # Diagnostic remains NOT ready until interactive consent; do not silently
+    # turn a blocked launch into a successful preflight.
+    if result.get("loader_kind")=="modloader" and not safe:
+        from .modloader import SELECTIVE_REASONS
+        rows_blocked=[r for r in result["modules"] if r["decision"]=="block"]
+        if rows_blocked and all(r["reason"] in SELECTIVE_REASONS for r in rows_blocked) and len(result["blocked"])==len(rows_blocked):
+            result["selective_exclusion_available"]=True
     result["ready"]=not result["blocked"]
     return result
 

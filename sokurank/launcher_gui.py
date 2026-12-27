@@ -95,6 +95,34 @@ def remember_game(path):
     atomic_write(GAME_PATH,(json.dumps({"path":str(p)},ensure_ascii=False)+"\n").encode("utf-8"))
     return p
 
+def confirm_selective_mods(parent, proposal):
+    """Explicit, default-cancel consent to exactly the proposal's exclusions."""
+    reasons = {"missing_or_invalid_dll": "DLLが存在しない、または形式・配置が不正",
+               "known_hook_conflict": "フック競合候補"}
+    lines = [f"{path} — {reasons[reason]}" for path, reason in proposal.blocked]
+    intro = ("次の問題のある登録MODだけを今回の起動で無効にします。\n"
+             "他の既存MODは通常の互換性判定に従って維持し、ゲーム終了後は元の設定を復元します。\n"
+             "実機での互換性を保証するものではありません。")
+    class Consent(simpledialog.Dialog):
+        def body(self, master):
+            ttk.Label(master, text=intro, wraplength=610, justify="left").pack(anchor="w", padx=8, pady=8)
+            frame=ttk.Frame(master);frame.pack(fill="both",expand=True,padx=8,pady=4)
+            detail=tk.Text(frame,width=72,height=min(12,len(lines)*2),wrap="word")
+            bar=ttk.Scrollbar(frame,orient="vertical",command=detail.yview)
+            detail.configure(yscrollcommand=bar.set)
+            bar.pack(side="right",fill="y");detail.pack(side="left",fill="both",expand=True)
+            detail.insert("1.0","\n".join("・"+line for line in lines));detail.configure(state="disabled")
+            return detail
+        def buttonbox(self):
+            box=ttk.Frame(self);box.pack(pady=8)
+            yes=ttk.Button(box,text="今回だけ除外して起動",command=self.ok);yes.pack(side="left",padx=6)
+            no=ttk.Button(box,text="キャンセル",command=self.cancel);no.pack(side="left",padx=6)
+            self.bind("<Escape>",self.cancel);self.after_idle(no.focus_set)
+        def apply(self):
+            self.result=True
+    return Consent(parent,title="MODの一時除外確認").result is True
+
+
 class Launcher:
     def __init__(self,root,*,direct=False):
         self.direct=direct;self.root=root; self.process=None; self.monitor=None; self.bridge_thread=None; self.restart_mid=None; self.session=None; self.loader_seen=False
@@ -360,7 +388,7 @@ class Launcher:
             messagebox.showwarning("MOD構成診断",str(exc));return
         result=preflight(self.game.get(),safe=self.safe_mode.get(),use_swrstoys=self.swt.get(),isolate_ap=self.lan.get() and not self.allow_ap.get())
         labels={"keep":"維持（実機未確認）","skip":"今回のみ除外","block":"要修正"}
-        reasons={"autopunch_isolated":"自動接続時の通信競合予防","existing_giuroll_name":"既存Giuroll","existing_giuroll_hash":"同一Giuroll","existing_giuroll_exports":"Giuroll ABI一致","known_hook_conflict":"フック競合候補","duplicate_path":"同一DLL登録の重複","missing_or_invalid_dll":"存在しない／形式不正","reserved_key":"既存SokuMatch登録","safe_mode":"切り分け起動","unverified_existing_mod":"構成のみ確認","already_disabled":"元の設定で無効","stale_sokumatch_session":"過去のSokuMatch登録","reserved_priority":"優先順位の競合"}
+        reasons={"autopunch_isolated":"自動接続時の通信競合予防","existing_giuroll_name":"既存Giuroll","existing_giuroll_hash":"同一Giuroll","existing_giuroll_exports":"Giuroll ABI一致","known_hook_conflict":"フック競合候補","duplicate_path":"同一DLL登録の重複","unsafe_dll_alias":"DLLの別名・ハードリンク競合","missing_or_invalid_dll":"存在しない／形式不正","reserved_key":"既存SokuMatch登録","safe_mode":"切り分け起動","unverified_existing_mod":"構成のみ確認","already_disabled":"元の設定で無効","stale_sokumatch_session":"過去のSokuMatch登録","reserved_priority":"優先順位の競合"}
         dlg=tk.Toplevel(self.root);dlg.title("MOD構成診断");dlg.geometry("720x430");dlg.attributes("-topmost",True)
         ttk.Label(dlg,text="起動前の構成確認（DLLは実行しません）").pack(anchor="w",padx=10,pady=8)
         frame=ttk.Frame(dlg);frame.pack(fill="both",expand=True,padx=10)
@@ -372,6 +400,8 @@ class Launcher:
         for row in result["modules"]:
             table.insert("","end",values=(row["key"]+" / "+row["file"],labels[row["decision"]],reasons.get(row["reason"],row["reason"])))
         ttk.Label(dlg,text=("起動条件: 構成上OK（実機未検証）" if result["ready"] else "起動条件: 要確認 "+", ".join(result["blocked"]))+("\nwinmm.dll は切り分け時も別途承認が必要" if result.get("winmm_present") else ""),wraplength=690).pack(anchor="w",padx=10,pady=8)
+        if result.get("selective_exclusion_available"):
+            ttk.Label(dlg,text="通常起動時に問題のある登録MODだけを今回限り除外できます（要同意）。",wraplength=690).pack(anchor="w",padx=10,pady=3)
         def export():
             path=filedialog.asksaveasfilename(parent=dlg,initialfile="SokuMatch-MOD-plan.json",defaultextension=".json",filetypes=[("JSON","*.json")])
             if not path:return
@@ -632,6 +662,24 @@ class Launcher:
                 candidate=winmm_candidate(game.parent)
                 if candidate:_,trusted_winmm=candidate
             safe_mode=self.safe_mode.get()
+            isolate_ap=self.lan.get() and not self.allow_ap.get()
+            selective_approval=None
+            if selected_mode=="modloader" and not safe_mode:
+                from .modloader import selective_candidate
+                proposal=selective_candidate(game.parent,isolate_ap=isolate_ap)
+                if proposal is not None:
+                    if not confirm_selective_mods(self.root,proposal):
+                        self.status.set("MOD一時除外をキャンセルしました。ゲームは起動しません。")
+                        return
+                    selective_approval=proposal
+            if selected_mode=="modloader" and trusted_winmm is not None:
+                if not messagebox.askyesno("既存 winmm.dll の確認",
+                    "ゲームフォルダーの winmm.dll は登録MODの一時除外・切り分けの対象外です。\n"
+                    "このDLLが読み込まれる可能性があります。形式確認のみで、互換性や安全性は未検証です。\n"
+                    "信頼済みのDLLであることを確認できる場合に限り続行してください。\nSHA-256: "+trusted_winmm,
+                    default="no"):
+                    self.status.set("winmm.dll の確認をキャンセルしました。ゲームは起動しません。")
+                    return
             # Existing user-installed MODs in the explicitly selected game directory
             # are used by default. Retain all path/PE/hash checks and the final
             # auto-mode recheck; prepare_direct rejects unsupported combinations.
@@ -640,7 +688,7 @@ class Launcher:
             from .standalone import digest
             loader_sha=digest(game.parent/"d3d9.dll") if self.swt.get() else None
             fallback=selected_mode=="swrstoys" and (self.compat_force.get() or prefers_default_ini(game,loader_sha))
-            dest=prepare_direct(game,CONFIG/"sessions",self.settings,proxy,swrstoys=self.swt.get(),module=module,trusted_winmm=trusted_winmm,stock_giuroll="--stock-giuroll" in sys.argv[1:],safe_mode=safe_mode,default_ini=fallback,isolate_ap=self.lan.get() and not self.allow_ap.get())
+            dest=prepare_direct(game,CONFIG/"sessions",self.settings,proxy,swrstoys=self.swt.get(),module=module,trusted_winmm=trusted_winmm,stock_giuroll="--stock-giuroll" in sys.argv[1:],safe_mode=safe_mode,default_ini=fallback,isolate_ap=isolate_ap,selective_approval=selective_approval)
             self.session=dest; self.last_session=dest; self.loader_seen=False
             self.next_startup_probe=0;self.startup_probe_done=False;self.startup_warning_shown=False
             self.startup_probe_status.set("起動・通信エンジン実測: 確認待ち")
@@ -652,7 +700,7 @@ class Launcher:
             self.windowresizer_active=windowresizer_registered(dest)
             self.maintenance_action=None;self.maintenance_started=0;self.maintenance_ref=None
             maintenance_status(dest/"sokurank","ready",self.display_mode.get(),self.windowresizer_active)
-            if not safe_mode:remember_launch(game,self.swt.get(),trusted_winmm,default_ini=fallback,loader_sha=loader_sha)
+            if not safe_mode and selective_approval is None:remember_launch(game,self.swt.get(),trusted_winmm,default_ini=fallback,loader_sha=loader_sha)
             self.exit_drain=ExitDrain(timeout=15.0 if self.lan.get() and self.integration_config else 5.0)
             self.stop_workers=threading.Event()
             if self.lan.get():
