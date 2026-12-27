@@ -7,6 +7,15 @@ on:
         description: "Successful Windows build and provenance run ID (main branch)"
         type: string
         required: true
+      verify_only:
+        description: "Verify provenance without creating a release (recommended)"
+        type: boolean
+        default: true
+        required: true
+      expected_sha256:
+        description: "Optional SHA-256 of the existing distributed ZIP"
+        type: string
+        required: false
       release_tag:
         description: "New prerelease tag, e.g. v1.0.8-rc.1"
         type: string
@@ -32,6 +41,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_TAG: ${{ inputs.release_tag }}
+      EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
     steps:
       - name: Validate build and verify release asset
         shell: bash
@@ -59,19 +69,24 @@ jobs:
           done
           [[ "$(find . -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 1 ]] || { echo "Expected a single ZIP"; exit 1; }
           digest="$(sha256sum "$zip" | cut -d ' ' -f 1)"
+          if [[ -n "$EXPECTED_SHA256" ]]; then
+            [[ "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ && "$digest" == "$EXPECTED_SHA256" ]] || { echo "Published ZIP digest mismatch"; exit 1; }
+          fi
           expected="$(printf '%s  %s' "$digest" "$zip")"
           [[ "$(tr -d '\r' < "$checksum")" == "$expected" ]] || { echo "Checksum mismatch"; exit 1; }
           jq -e --arg digest "$digest" '
-            .status == "pass" and .game_executed == false and
+            .status == "pass" and .game_executed == false and .network_used == false and
             .release_validated == false and .archive_sha256 == $digest
           ' extracted-smoke.json >/dev/null
           gh attestation verify "$zip" --repo "$GITHUB_REPOSITORY" \
             --source-digest "$sha" --source-ref refs/heads/main \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/windows-build.yml" \
             --deny-self-hosted-runners --format json > provenance-verification.json
+          printf '## Provenance verified\n\n- Source: `%s`\n- ZIP: `%s`\n- SHA-256: `%s`\n' "$sha" "$zip" "$digest" >> "$GITHUB_STEP_SUMMARY"
           printf 'SOURCE_SHA=%s\nZIP_NAME=%s\nZIP_SHA256=%s\n' "$sha" "$zip" "$digest" >> "$GITHUB_ENV"
 
       - name: Create unpublished prerelease draft
+        if: ${{ !inputs.verify_only }}
         shell: bash
         run: |
           set -euo pipefail
