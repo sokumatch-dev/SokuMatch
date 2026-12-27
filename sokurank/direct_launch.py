@@ -45,8 +45,13 @@ def _record(session):return read_json(Path(session)/"direct-launch.json")
 def _allowed(record):
     ident=record.get("id")
     if not isinstance(ident,str) or not re.fullmatch(r"[0-9a-f]{32}",ident):raise ValueError("Invalid direct launch ID")
-    base=Path("modules")/("SokuRankSession-"+ident)
-    return {"d3d9.dll"} if record["mode"]=="standalone" else {("SWRSToys.ini" if record.get("compat_copy") else "SokuRank-"+ident+".ini"),*( (base/n).as_posix() for n in ("giuroll.dll","giuroll.ini","SokuRankModule.dll","LICENSE-giuroll.txt"))}
+    module_dir=record.get("module_dir","modules")
+    if not isinstance(module_dir,str) or module_dir.casefold()!="modules":raise ValueError("Invalid modules directory")
+    base=Path(module_dir)/("SokuRankSession-"+ident)
+    session_files={(base/n).as_posix() for n in ("giuroll.dll","giuroll.ini","SokuRankModule.dll","LICENSE-giuroll.txt")}
+    if record["mode"]=="standalone":return {"d3d9.dll"}
+    if record.get("loader_kind")=="modloader":return session_files
+    return session_files|{("SWRSToys.ini" if record.get("compat_copy") else "SokuRank-"+ident+".ini")}
 
 def _ini_paths(root,ident):
     if not isinstance(ident,str) or not re.fullmatch(r"[0-9a-f]{32}",ident):raise ValueError("Invalid INI journal ID")
@@ -159,6 +164,9 @@ def cleanup_direct(session,*,stopped=assert_game_stopped,resolve_conflict=None):
     owned=record.get("owned",{})
     if not isinstance(owned,dict) or not set(owned)<=allowed:raise ValueError("Unsafe direct launch journal")
     _restore_ini(session,root,record,stopped=stopped,resolve_conflict=resolve_conflict)
+    if record.get("loader_kind")=="modloader":
+        from .modloader_tx import restore
+        restore(session,root,record,stopped=stopped,resolve_conflict=resolve_conflict)
     retained=[]
     for rel,expected in owned.items():
         f=root/rel
@@ -169,7 +177,7 @@ def cleanup_direct(session,*,stopped=assert_game_stopped,resolve_conflict=None):
                 retained.append(rel);continue
             f.unlink()
     if record["mode"]=="swrstoys":
-        sub=root/"modules"/("SokuRankSession-"+record["id"])
+        sub=root/record.get("module_dir","modules")/("SokuRankSession-"+record["id"])
         if sub.is_dir() and not sub.is_symlink():
             checked(sub)
             try:sub.rmdir()
@@ -205,7 +213,16 @@ def _swr_config(game,ident,giuroll_sha,*,safe_mode=False,isolate_ap=False):
 
 def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,trusted_winmm=None,stopped=assert_game_stopped,stock_giuroll=False,safe_mode=False,compat_copy=False,copy_progress=None,isolate_ap=False,default_ini=False):
     game=validate_game(game);source=game;root=game.parent;sessions=Path(sessions).resolve()
+    from . import modloader as ml
+    from . import modloader_tx as mtx
     stopped();recover_direct(sessions,stopped=stopped)
+    json_mode=ml.detected(root)
+    if json_mode:
+        if not swrstoys or compat_copy:raise ValueError("SokuModLoader専用起動方式が必要です")
+        ml.check_loader(root)
+        default_ini=False # Never honor a remembered legacy fallback in JSON mode.
+    if ml.present(ml.entry(root,ml.LOCK_NAME)):
+        raise ValueError("前回のSokuModLoader設定復旧が必要です。元のSokuMatchから復旧してください。")
     if default_ini and (not swrstoys or compat_copy):raise ValueError("Invalid direct INI mode")
     if (root/"SokuMatch-SWRSToys.lock").exists() or (root/"SokuMatch-SWRSToys.lock").is_symlink() or any(root.glob("SokuMatch-SWRSToys-*.original.bak")):
         raise ValueError("前回のSokuMatchのINI復旧が必要です。元のSokuMatchフォルダーから起動し直してください。")
@@ -218,6 +235,7 @@ def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,tru
     if win and (not swrstoys or win[1]!=trusted_winmm):raise ValueError("既存winmm.dllの確認が必要です")
     ident=uuid.uuid4().hex
     config=None
+    json_config=ml.session_config(root,ident,allowed_hashes()|{giuroll_hash},safe=safe_mode,isolate_ap=isolate_ap) if json_mode else None
     if compat_copy:
         if not swrstoys:raise ValueError("専用コピーはSWRSToys環境専用です")
         from .compat_copy import copy_game
@@ -251,32 +269,56 @@ def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,tru
     ipc.mkdir(parents=True,exist_ok=False)
     settings_bytes=render_ini((VENDOR/"giuroll-default.ini").read_bytes(),settings);atomic_write(ipc/"giuroll.ini",settings_bytes)
     record={"schema":1,"id":ident,"game":str(game),"mode":"swrstoys" if swrstoys else "standalone","giuroll_sha256":giuroll_hash,"safe_mode":bool(safe_mode),"owned":{},"cleaned":False,"modules":{},"compat_copy":bool(compat_copy),"default_ini":bool(default_ini),"source_game":str(source)}
+    if json_mode:
+        record.update(loader_kind="modloader",module_dir=ml.entry(root,"modules").name)
     journal=session/"direct-launch.json";write_json(journal,record)
     def add(rel,data):
         if rel.as_posix() not in _allowed(record):raise ValueError("Invalid added file")
-        path=root/rel;_new_file(path,data)
-        record["owned"][rel.as_posix()]=hashlib.sha256(data).hexdigest();write_json(journal,record)
+        path=root/rel
+        if json_mode:
+            if ml.present(path):raise FileExistsError("既存のMODは上書きしません")
+            # Durable intent before writing to our exclusive session directory.
+            record["owned"][rel.as_posix()]=hashlib.sha256(data).hexdigest();write_json(journal,record)
+            _new_file(path,data)
+        else:
+            _new_file(path,data)
+            record["owned"][rel.as_posix()]=hashlib.sha256(data).hexdigest();write_json(journal,record)
     try:
         if swrstoys:
-            raw,gr,mod,registered,disabled=config or _swr_config(game,ident,giuroll_hash,safe_mode=safe_mode,isolate_ap=isolate_ap);pe_x86(Path(module))
+            if json_mode:
+                original,raw,gr,mod,registered,disabled=json_config
+                mtx.begin(session,root,record,original,raw,stopped=stopped)
+            else:
+                raw,gr,mod,registered,disabled=config or _swr_config(game,ident,giuroll_hash,safe_mode=safe_mode,isolate_ap=isolate_ap)
+            pe_x86(Path(module))
             if len(str(root/("SokuRank-"+ident+".ini")))>=250 or any(len(str(root/p))>=250 for p in registered.values()):raise ValueError("SWRSToys path too long")
-            modules=root/"modules";modules.mkdir(exist_ok=True);checked(modules)
+            modules=root/record.get("module_dir","modules");modules.mkdir(exist_ok=True);checked(modules)
             (root/gr.parent).mkdir(exist_ok=False)
             add(gr,selected.read_bytes());add(gr.parent/"giuroll.ini",settings_bytes)
             add(gr.parent/"LICENSE-giuroll.txt",(VENDOR/"LICENSE-giuroll.txt").read_bytes());add(mod,Path(module).read_bytes())
             cfg=Path("SWRSToys.ini" if compat_copy or default_ini else "SokuRank-"+ident+".ini")
-            if not default_ini:add(cfg,raw)
-            record.update(autopunch_isolation=bool(isolate_ap),giuroll=str(root/gr),rank_module=str(root/mod),ini=str(root/cfg),modules={k:str(root/p) for k,p in registered.items()},disabled_count=len(disabled),disabled_modules=list(disabled))
+            if json_mode:
+                record["modloader_settings"]=str(ml.entry(root,ml.JSON_NAME))
+            else:
+                if not default_ini:add(cfg,raw)
+                record["ini"]=str(root/cfg)
+            record.update(autopunch_isolation=bool(isolate_ap),giuroll=str(root/gr),rank_module=str(root/mod),modules={k:str(root/p) for k,p in registered.items()},disabled_count=len(disabled),disabled_modules=list(disabled))
         else:
             if any(p.name.casefold()=="d3d9.dll" for p in root.iterdir()):raise ValueError("既存d3d9.dllは上書きしません。SWRSToys方式を選ぶか、対応環境を使用してください。")
             if Path(proxy).name.lower()!="d3d9.dll":raise ValueError("SokuRank loader required")
             atomic_write(ipc/"giuroll.dll",selected.read_bytes())
             atomic_write(ipc/"LICENSE-giuroll.txt",(VENDOR/"LICENSE-giuroll.txt").read_bytes())
             add(Path("d3d9.dll"),Path(proxy).read_bytes());record.update(giuroll=str(ipc/"giuroll.dll"),disabled_count=0)
-        record["proxy"]=str(root/"d3d9.dll")
+        record["proxy"]=str(ml.entry(root,"d3d9.dll") if json_mode else root/"d3d9.dll")
         record["load_hashes"]={p:digest(p) for p in [record["proxy"],*record["modules"].values(),*([str(win[0])] if win else [])]}
         write_json(journal,record)
         if default_ini:_install_ini(session,root,record,raw,original_hash)
+        if json_mode:
+            # Replan against the original settings after staging, to catch a
+            # MOD change between read-only classification and hash capture.
+            if ml.session_config(root,ident,allowed_hashes()|{giuroll_hash},safe=safe_mode,isolate_ap=isolate_ap)!=json_config:
+                raise ValueError("MOD構成が起動準備中に変更されました")
+            mtx.install(session,root,record,stopped=stopped)
         return session
     except BaseException:
         cleanup_direct(session,stopped=stopped)
@@ -285,6 +327,16 @@ def prepare_direct(game,sessions,settings,proxy,*,swrstoys=False,module=None,tru
 def launch_direct(session,*,lan_test=False,display_mode="original"):
     record=_record(session);game=validate_game(record["game"]);assert_game_stopped()
     if record.get("cleaned"):raise ValueError("終了済みセッション")
+    from . import modloader as ml
+    json_mode=record.get("loader_kind")=="modloader"
+    if json_mode:
+        from .modloader_tx import verify_prepared
+        ml.check_loader(game.parent)
+        staged=verify_prepared(session,game.parent,record)
+        ml.verify_registration(game.parent,record,staged)
+    else:
+        ml.require_legacy_loader(game.parent)
+        if ml.present(ml.entry(game.parent,ml.LOCK_NAME)):raise ValueError("SokuModLoader設定復旧が必要です")
     if record.get("default_ini"):
         ini,backup,lock=_ini_paths(game.parent,record["id"])
         tx=record["ini_transaction"]
@@ -299,5 +351,11 @@ def launch_direct(session,*,lan_test=False,display_mode="original"):
     env.update(launch_display_env(effective_display_mode(session,display_mode)))
     env["SOKURANK_DISPLAY_LOCK"]="1" if windowresizer_registered(session) else "0"
     env.update(SOKURANK_EXPERIMENTAL="1",SOKURANK_DIRECT="1",SOKURANK_SESSION_DIR=str(Path(session).resolve()),SOKURANK_LAN_TEST="1" if lan_test else "0")
-    if record["mode"]=="swrstoys":env.update(SOKURANK_SWRSTOYS="1",SOKURANK_GIUROLL_PATH=record["giuroll"],SWRSTOYS=record["ini"])
+    if record["mode"]=="swrstoys":
+        env.update(SOKURANK_SWRSTOYS="1",SOKURANK_GIUROLL_PATH=record["giuroll"])
+        if not json_mode:env["SWRSTOYS"]=record["ini"]
+    if json_mode:
+        # Narrow the check-to-launch window (external programs must also be closed).
+        assert_game_stopped()
+        verify_prepared(session,game.parent,record)
     return subprocess.Popen([str(game)],cwd=game.parent,env=env)

@@ -1,17 +1,18 @@
-"""Offline recovery of verified old direct-launch records; no network or login."""
+"""Offline INI/JSON recovery of verified direct-launch records; no network or login."""
 from pathlib import Path
 from .direct_launch import assert_game_stopped,recover_direct
 from .swrstoys import checked
 from .front_dialog import messagebox,filedialog
 
 def confirm_restore(session,ini):
+    name=Path(ini).name
     return messagebox.askyesno(
-        "SWRSToys.ini の安全復旧",
-        "前回の起動中に SWRSToys.ini が外部変更されました。\n"
+        name+" の安全復旧",
+        "前回の起動中に "+name+" が外部変更されました。\n"
         "天則・MOD設定ツールを全て終了してから続けてください。\n\n"
-        "「はい」：起動前のINIを復元し、元のINIと変更後のINIを両方ローカル保存します。"
+        "「はい」：起動前の設定を復元し、元の設定と変更後の設定を両方ローカル保存します。"
         "変更後の設定は自動合成しません。\n"
-        "「いいえ」：INIを変更せず停止します。\n\n"
+        "「いいえ」：設定を変更せず停止します。\n\n"
         "対象: "+str(ini)+"\n保存先: "+str(session),
         default="no")
 
@@ -41,7 +42,7 @@ def main():
     import tkinter as tk
     root=tk.Tk();root.withdraw()
     try:
-        messagebox.showinfo("SokuMatch INI復旧","天則・SokuMatch・MOD設定ツールを全て終了してください。\n次に起動できない旧版フォルダーの SokuMatch.exe を選択します。")
+        messagebox.showinfo("SokuMatch MOD設定復旧","天則・SokuMatch・MOD設定ツールを全て終了してください。\n次に起動できない旧版フォルダーの SokuMatch.exe を選択します。")
         path=filedialog.askopenfilename(parent=root,title="起動できない旧版 SokuMatch.exe を選択",filetypes=[("SokuMatch","SokuMatch.exe")])
         if not path:return
         repair_install(path)

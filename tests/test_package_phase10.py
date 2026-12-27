@@ -24,7 +24,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(result,sha256(out))
             with zipfile.ZipFile(out) as z:
                 self.assertIn("SokuMatch.exe",z.namelist());manifest=json.loads(z.read("manifest.json"))
-                self.assertTrue(manifest["experimental"]);self.assertEqual(manifest["version"],"1.0.7")
+                self.assertTrue(manifest["experimental"]);self.assertEqual(manifest["version"],"1.0.8")
             self.pe(dist/"build"/"d3d9.dll",0x8664)
             with self.assertRaises(ValueError):package(dist,root/"wrong.zip",giuroll_digest=digest,strict=False)
 if __name__=="__main__":unittest.main()

@@ -1,7 +1,7 @@
 import json,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-from sokurank import public_release as r
+from sokurank import public_release as r, __version__
 from sokurank.recovery import write_json
 from sokurank import direct_launch as dl
 class Updater444(unittest.TestCase):
@@ -12,7 +12,8 @@ class Updater444(unittest.TestCase):
         self.receipt=dict(schema=1,scope="b"*64,match_id="c"*32,request_id="d"*32,status="reported",state="disputed")
         write_json(self.session/"session-state.json",{"phase":"ended"})
         write_json(self.path,self.receipt)
-        self.release={"version":"1.0.8"}
+        major,minor,patch_version=map(int,__version__.split("."))
+        self.release={"version":f"{major}.{minor}.{patch_version+1}"}
     def startup(self):
         with patch.object(r,"signed_release",return_value=self.release),patch.object(dl,"assert_game_stopped"),patch.object(dl,"recover_direct"),patch.object(r,"install",return_value="new") as install:
             result=r.startup(self.root);install.assert_called_once_with(self.release,self.root);return result

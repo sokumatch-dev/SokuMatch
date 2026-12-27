@@ -46,7 +46,7 @@ def prefers_default_ini(game,loader_sha,settings_path=None):
                 and data.get("loader_sha256")==loader_sha)
 
 def missing_internal_modules(record,probe,modules):
-    return bool(record.get("mode")=="swrstoys" and not record.get("default_ini")
+    return bool(record.get("mode")=="swrstoys" and record.get("loader_kind")!="modloader" and not record.get("default_ini")
                 and not record.get("compat_copy") and probe.get("state")=="waiting_for_module"
                 and modules.get("mode")=="swrstoys" and modules.get("proxy_loaded") is True
                 and modules.get("builtin_giuroll_loaded") is False and modules.get("sokurank_module_loaded") is False
@@ -69,6 +69,8 @@ def remember_missing_modules(session,settings_path=None):
         loader_sha=record["load_hashes"][record["proxy"]]
         if not isinstance(loader_sha,str) or len(loader_sha)!=64 or any(c not in "0123456789abcdef" for c in loader_sha):return False
         from .standalone import digest
+        from .modloader import detected
+        if detected(game.parent):return False
         if digest(game.parent/"d3d9.dll")!=loader_sha:return False
         remember_launch(game,True,saved.get("winmm_sha256"),settings_path,default_ini=True,loader_sha=loader_sha)
         return True
@@ -130,7 +132,7 @@ class Launcher:
                 if target.winfo_class() not in ("TSpinbox","Spinbox"):canvas.yview_scroll(-int(e.delta/120),"units")
         root.bind("<MouseWheel>",scroll,add="+")
         ttk.Label(f,text="SokuMatch",font=("Segoe UI",22,"bold")).pack(anchor="w")
-        ttk.Label(f,text="SWRSToys対応・内蔵通信エンジン ｜ Windows").pack(anchor="w",pady=(2,16))
+        ttk.Label(f,text="SWRSToys / SokuModLoader対応・内蔵通信エンジン ｜ Windows").pack(anchor="w",pady=(2,16))
         official=ttk.LabelFrame(f,text="SokuMatch 開発・お知らせ",padding=6)
         official.pack(fill="x",pady=(0,12))
         ttk.Button(official,text="公式サイト",command=lambda:webbrowser.open("https://sokumatch-official.vercel.app")).pack(side="left",padx=(0,8))
@@ -157,7 +159,7 @@ class Launcher:
         tsk=ttk.Button(f,text="天則観の多重記録対策（設定確認・修正）",command=dialog)
         tsk.pack(anchor="w");self.controls.append(tsk)
         self.compat_force=tk.BooleanVar(value=False)
-        compat=ttk.Checkbutton(f,text="SWRSToys互換直接起動（元のINIを一時切替・終了時復元）",variable=self.compat_force);compat.pack(anchor="w");self.controls.append(compat)
+        compat=ttk.Checkbutton(f,text="SWRSToys互換直接起動（旧INI方式のみ・JSON環境では無効）",variable=self.compat_force);compat.pack(anchor="w");self.controls.append(compat)
         safe=ttk.Checkbutton(f,text="今回のみ既存登録MODを除外（切り分け）",variable=self.safe_mode);safe.pack(anchor="w");self.controls.append(safe)
         ttk.Button(f,text="MOD構成を診断（起動しない）",command=self.mod_preflight).pack(anchor="w")
         self.game.trace_add("write",lambda *_:self.refresh_mod_status())
@@ -348,8 +350,8 @@ class Launcher:
             self.swt.set(False);self.auto_mode_status.set("起動方式: 要確認 — "+str(exc))
     def select_launch_mode(self):
         mode=auto_launch_mode(self.game.get())
-        self.swt.set(mode=="swrstoys")
-        self.auto_mode_status.set("起動方式: "+("既存SWRSToys / MOD併用" if self.swt.get() else "SokuMatch単独")+"（自動判定）")
+        self.swt.set(mode in ("swrstoys","modloader"))
+        self.auto_mode_status.set("起動方式: "+({"modloader":"SokuModLoader / JSON専用","swrstoys":"既存SWRSToys / MOD併用","standalone":"SokuMatch単独"}[mode])+"（自動判定）")
         return mode
     def mod_preflight(self):
         from .mod_plan import preflight
@@ -358,7 +360,7 @@ class Launcher:
             messagebox.showwarning("MOD構成診断",str(exc));return
         result=preflight(self.game.get(),safe=self.safe_mode.get(),use_swrstoys=self.swt.get(),isolate_ap=self.lan.get() and not self.allow_ap.get())
         labels={"keep":"維持（実機未確認）","skip":"今回のみ除外","block":"要修正"}
-        reasons={"autopunch_isolated":"自動接続時の通信競合予防","existing_giuroll_name":"既存Giuroll","existing_giuroll_hash":"同一Giuroll","existing_giuroll_exports":"Giuroll ABI一致","known_hook_conflict":"フック競合候補","duplicate_path":"同一DLL登録の重複","missing_or_invalid_dll":"存在しない／形式不正","reserved_key":"既存SokuMatch登録","safe_mode":"切り分け起動","unverified_existing_mod":"構成のみ確認"}
+        reasons={"autopunch_isolated":"自動接続時の通信競合予防","existing_giuroll_name":"既存Giuroll","existing_giuroll_hash":"同一Giuroll","existing_giuroll_exports":"Giuroll ABI一致","known_hook_conflict":"フック競合候補","duplicate_path":"同一DLL登録の重複","missing_or_invalid_dll":"存在しない／形式不正","reserved_key":"既存SokuMatch登録","safe_mode":"切り分け起動","unverified_existing_mod":"構成のみ確認","already_disabled":"元の設定で無効","stale_sokumatch_session":"過去のSokuMatch登録","reserved_priority":"優先順位の競合"}
         dlg=tk.Toplevel(self.root);dlg.title("MOD構成診断");dlg.geometry("720x430");dlg.attributes("-topmost",True)
         ttk.Label(dlg,text="起動前の構成確認（DLLは実行しません）").pack(anchor="w",padx=10,pady=8)
         frame=ttk.Frame(dlg);frame.pack(fill="both",expand=True,padx=10)
@@ -614,7 +616,7 @@ class Launcher:
             selected_mode=self.select_launch_mode()
         except (OSError,ValueError) as exc:
             messagebox.showerror("起動できません",str(exc));return
-        if self.safe_mode.get() and selected_mode!="swrstoys":
+        if self.safe_mode.get() and selected_mode not in ("swrstoys","modloader"):
             messagebox.showerror("MOD切り分け起動","SWRSToys環境でのみ利用できます。");return
         proxy=PACKAGE/"build"/"d3d9.dll"
         module=PACKAGE/"build"/"SokuRankModule.dll"
@@ -637,7 +639,7 @@ class Launcher:
                 raise ValueError("MOD構成が起動直前に変わりました。もう一度起動してください。")
             from .standalone import digest
             loader_sha=digest(game.parent/"d3d9.dll") if self.swt.get() else None
-            fallback=self.swt.get() and (self.compat_force.get() or prefers_default_ini(game,loader_sha))
+            fallback=selected_mode=="swrstoys" and (self.compat_force.get() or prefers_default_ini(game,loader_sha))
             dest=prepare_direct(game,CONFIG/"sessions",self.settings,proxy,swrstoys=self.swt.get(),module=module,trusted_winmm=trusted_winmm,stock_giuroll="--stock-giuroll" in sys.argv[1:],safe_mode=safe_mode,default_ini=fallback,isolate_ap=self.lan.get() and not self.allow_ap.get())
             self.session=dest; self.last_session=dest; self.loader_seen=False
             self.next_startup_probe=0;self.startup_probe_done=False;self.startup_warning_shown=False
@@ -1021,6 +1023,9 @@ class Launcher:
                     try:restart=self._commit_maintenance(dest,code,timed_out,failed)
                     except Exception as exc:
                         failed=True;restart=False;write_shutdown_diagnostic(dest,"maintenance_commit",exc)
+            # In setup mode as well as direct mode, never auto-restart after
+            # a failed settings restoration or incomplete session cleanup.
+            if failed:restart=False
             self.process=None
             self.finalizing=False
             # Do not reuse this process after a worker timeout; a late worker

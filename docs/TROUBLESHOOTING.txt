@@ -103,7 +103,7 @@ observation.jsonl、menu-status.txt 等の必要な部分を管理者へ共有�
 SokuMatchはゲームへのMOD読み込み等を行うため、一部のセキュリティソフトで警告・隔離が発生することがあります。
 すべての検出が誤検知とは限りません。公式サイト（https://sokumatch-official.vercel.app）から入手したZIPと掲載SHA-256を確認し、最新のセキュリティソフトで検査してください。
 Windows PowerShellでZIPのSHA-256を確認する例：
-Get-FileHash -Algorithm SHA256 -LiteralPath "SokuMatch-Windows-v1.0.7.zip"
+Get-FileHash -Algorithm SHA256 -LiteralPath "SokuMatch-Windows-v1.0.8.zip"
 ハッシュ不一致、身に覚えのない検出、検査で安全性を確認できない場合は起動せず、検出名・製品名・バージョンを公式XのDMに連絡してください。
 誤検知と確認できた場合に限り、製品の公式手順で対象ファイルだけを例外登録する必要があることがあります。
 保護機能全体を停止したり、ドライブ全体・ゲームフォルダ全体を除外したりしないでください。不要になった例外は削除してください。
@@ -118,3 +118,8 @@ Microsoft Defenderの再判定依頼：https://www.microsoft.com/wdsi/filesubmis
 旧版の SokuMatch.exe を選択し、復旧確認後に旧版を起動して自動更新してください。
 元の設定・外部変更の保存先は旧版 userdata/sessions/direct-… 内です。INIや認証情報を公開・送信しないでください。
 バックアップ欠損・改変、所有権不一致時は停止します。ロックやバックアップを手動削除しないでください。
+
+【SokuModLoader起動失敗・設定復旧】
+JSONに対応するローダー候補を識別できない場合、またはJSONが不正な場合は旧INI方式に切り替えません。既存の d3d9.dll や ModLoaderSettings.json を削除しないでください。
+SokuMatch-ModLoader.lock が残っている場合は、元のSokuMatchフォルダーのuserdata/sessionsにある復旧記録を使います。復旧機能は元のJSON・INIと変更後の設定を確認し、外部変更がある場合は承認を求めます。勝手にロックを削除しないでください。
+currentModule.txt や modImportList.txt が元からある場合は、既存MOD環境側で内容を確認してください。関連する設定を強制的に初期化しません。

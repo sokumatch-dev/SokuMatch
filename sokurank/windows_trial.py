@@ -52,6 +52,10 @@ def preflight(package,game,use_swrstoys, data_root, vendor=VENDOR):
         attempt("archives",lambda:all(p.is_file() and not p.is_symlink() for p in archives))
         if use_swrstoys:
             def registration():
+                from .modloader import detected, plan
+                if detected(root):
+                    _,_,rows,_,_=plan(root)
+                    return all(r["decision"]!="block" for r in rows.values())
                 proxy=root/"d3d9.dll"
                 from .swrstoys import checked, pe_x86
                 checked(root/"SWRSToys.ini");pe_x86(proxy)

@@ -9,7 +9,7 @@ class SignedTests(unittest.TestCase):
  def setUp(self):
   self.key=Ed25519PrivateKey.generate()
   self.pub=base64.b64encode(self.key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)).decode()
-  self.m={"version":"1.0.7","channel":"experimental","file":"SokuMatch-Windows-EXPERIMENTAL-v1.0.7.zip","size":123,"sha256":"a"*64}
+  self.m={"version":"1.0.8","channel":"experimental","file":"SokuMatch-Windows-EXPERIMENTAL-v1.0.8.zip","size":123,"sha256":"a"*64}
  def envelope(self,m):
   return {"manifest":m,"signature":base64.b64encode(self.key.sign(updater.canonical(m))).decode()}
  def test_valid(self):
@@ -29,7 +29,7 @@ class SignedTests(unittest.TestCase):
   with patch.object(p,"RELEASE_PUBLIC_KEY",self.pub),self.assertRaises(ValueError):
    p.signed_release(lambda path,n:json.dumps(self.envelope(m)).encode())
  def test_stale_is_distinguished_and_blocks_startup(self):
-  m=dict(self.m,version="1.0.6",file="SokuMatch-Windows-EXPERIMENTAL-v1.0.6.zip")
+  m=dict(self.m,version="1.0.7",file="SokuMatch-Windows-EXPERIMENTAL-v1.0.7.zip")
   with patch.object(p,"RELEASE_PUBLIC_KEY",self.pub),patch.object(p,"retry_fetch",return_value=json.dumps(self.envelope(m)).encode()),patch.object(p,"install") as install:
    with self.assertRaises(p.UpdateError) as caught:p.startup(Path("."))
    self.assertEqual(caught.exception.stage,"feed_stale")
@@ -39,7 +39,7 @@ class SignedTests(unittest.TestCase):
    self.assertIsNone(p.startup(Path(".")))
    install.assert_not_called()
  def test_bad_signature_on_old_version_is_invalid_not_stale(self):
-  e=self.envelope(self.m);e["manifest"].update(version="1.0.6",file="SokuMatch-Windows-EXPERIMENTAL-v1.0.6.zip")
+  e=self.envelope(self.m);e["manifest"].update(version="1.0.7",file="SokuMatch-Windows-EXPERIMENTAL-v1.0.7.zip")
   with patch.object(p,"RELEASE_PUBLIC_KEY",self.pub),patch.object(p,"retry_fetch",return_value=json.dumps(e).encode()),patch.object(p,"install") as install:
    with self.assertRaises(p.UpdateError) as caught:p.startup(Path("."))
    self.assertEqual(caught.exception.stage,"feed_invalid")

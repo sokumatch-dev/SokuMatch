@@ -58,7 +58,7 @@ def assess_modules(session,paths):
                 f=checked_relative(root,rel)
                 if f.stat().st_size<=32*1024*1024 and giuroll_identity(f) and path_id(x) not in {path_id(y) for y in other}:aliases.append(rel.as_posix())
             except (OSError,ValueError):continue
-        return {"schema":1,"observed_at":int(time.time()),"mode":record["mode"],"default_ini":bool(record.get("default_ini")),
+        return {"schema":1,"observed_at":int(time.time()),"mode":record["mode"],"loader_kind":record.get("loader_kind","legacy"),"default_ini":bool(record.get("default_ini")),
                 "autopunch_isolation":record.get("autopunch_isolation",False),
                 "autopunch_named_count":sum(Path(x).stem.casefold().replace("-","").replace("_","")=="autopunch" for x in paths),
                 "builtin_giuroll_loaded":expected in loaded and wanted.is_file() and digest(wanted)==record.get("giuroll_sha256",GIUROLL_SHA256) and record.get("giuroll_sha256",GIUROLL_SHA256) in allowed_hashes(),

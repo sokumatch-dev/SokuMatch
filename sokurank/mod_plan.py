@@ -5,6 +5,7 @@ from .swrstoys import checked,checked_relative,pe_x86,module_ini,name_is_giuroll
 from .recovery import read_small
 from .giuroll_live import allowed_hashes
 from .standalone import digest
+from .modloader import require_legacy_loader, detected, check_loader, plan as json_plan
 
 GIUROLL_EXPORTS={"InitializeByLoader","addRollbackCb","getVersionString","set_char_data_pos","set_char_data_size"}
 CONFLICTS=("sokuroll","sokuengine","ingamehostlist")
@@ -20,7 +21,7 @@ def giuroll_identity(file, hashes=None):
     return None
 
 def analyze(root,*,safe=False,hashes=None,isolate_ap=False):
-    root=Path(root);ini=checked(root/"SWRSToys.ini");pe_x86(checked(root/"d3d9.dll"))
+    root=Path(root);require_legacy_loader(root);ini=checked(root/"SWRSToys.ini");pe_x86(checked(root/"d3d9.dll"))
     lines,end,entries,enc=module_ini(read_small(ini,131072),allow_duplicate_paths=True,allow_root_legacy=True)
     rows={};active={};disabled={};seen=set()
     named={path_key(p) for k,p in entries.items() if name_is_giuroll(k,p)}
@@ -62,8 +63,15 @@ def preflight(game,*,safe=False,use_swrstoys=True,hashes=None,isolate_ap=False):
             try:winmm_candidate(root)
             except (OSError,ValueError):result["blocked"].append("winmm_invalid")
         if not use_swrstoys and "d3d9.dll" in names:result["blocked"].append("existing_d3d9")
-        if use_swrstoys:
+        if detected(root):
+            result["loader_kind"]="modloader"
+            if not use_swrstoys:result["blocked"].append("sokumodloader_requires_json_mode")
+            _,_,rows,_,_=json_plan(root,safe=safe,hashes=hashes,isolate_ap=isolate_ap)
+        elif use_swrstoys:
             _,_,_,rows,_,_=analyze(root,safe=safe,hashes=hashes,isolate_ap=isolate_ap)
+        else:
+            rows={}
+        if use_swrstoys or result.get("loader_kind")=="modloader":
             result["modules"]=list(rows.values())
             result["blocked"] += [r["key"]+": "+r["reason"] for r in rows.values() if r["decision"]=="block"]
     except (OSError,ValueError,struct.error):result["blocked"].append("game_or_swrstoys_invalid")
@@ -79,6 +87,7 @@ def auto_launch_mode(game):
     if game.name.casefold()!="th123.exe" or not game.is_file():
         raise ValueError("th123.exe を指定してください")
     root=game.parent
+    json_mode=detected(root)
     names={}
     for p in root.iterdir():
         key=p.name.casefold()
@@ -89,6 +98,9 @@ def auto_launch_mode(game):
     if extra:raise ValueError("未検証の追加プロキシDLL: "+", ".join(extra)+"。元のファイルは変更しません。")
     proxy=names.get("d3d9.dll")
     ini=names.get("swrstoys.ini")
+    if json_mode:
+        check_loader(root)
+        return "modloader"
     if proxy is None:
         if ini is not None:raise ValueError("SWRSToys.ini はありますが d3d9.dll がありません。MOD構成を確認してください。")
         if "winmm.dll" in names:raise ValueError("winmm.dll のみのMOD環境は未対応です。")

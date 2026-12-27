@@ -1,4 +1,4 @@
-# SokuMatch v1.0.7 — Windows client source
+# SokuMatch v1.0.8 — Windows client source
 
 東方非想天則 1.10a の非公式マッチング支援ツール。ゲーム本体は含みません。
 

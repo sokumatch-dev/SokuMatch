@@ -1,6 +1,6 @@
 import unittest,tempfile,json,hashlib,zipfile
 from pathlib import Path
-from sokurank import public_release as r
+from sokurank import public_release as r, __version__
 from sokurank.settings import NetworkSettings
 from sokurank.lan_lobby import LanLobby
 from sokurank.matchmaking import BUILD
@@ -28,15 +28,17 @@ class Version43(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/"old";root.mkdir();(root/"userdata").mkdir()
             (root/"userdata"/"network.json").write_text("{}")
+            major,minor,patch_version=map(int,__version__.split("."))
+            future=f"{major}.{minor}.{patch_version+1}"
             files={"SokuMatch.exe":b"test","build/d3d9.dll":b"a","build/SokuRankModule.dll":b"b"}
-            m={"version":"1.0.8","experimental":True,"files":[{"path":p,"size":len(b),"sha256":hashlib.sha256(b).hexdigest()} for p,b in files.items()]}
+            m={"version":future,"experimental":True,"files":[{"path":p,"size":len(b),"sha256":hashlib.sha256(b).hexdigest()} for p,b in files.items()]}
             arc=Path(d)/"release.zip"
             with zipfile.ZipFile(arc,"w") as z:
                 for p,b in files.items():z.writestr(p,b)
                 z.writestr("manifest.json",json.dumps(m))
-            data=arc.read_bytes();manifest={"version":"1.0.8","channel":"experimental","file":"SokuMatch-Windows-EXPERIMENTAL-v1.0.8.zip","size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+            data=arc.read_bytes();manifest={"version":future,"channel":"experimental","file":f"SokuMatch-Windows-EXPERIMENTAL-v{future}.zip","size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
             f=r.feed(lambda p,n:json.dumps({"release":manifest,"notice":"test"}).encode())
-            self.assertIn("1.0.8",r.announcement(f))
+            self.assertIn(future,r.announcement(f))
             with self.assertRaises(ValueError):r.install(manifest,root,fetcher=lambda p,n:b"x"*n)
             target=r.install(manifest,root,fetcher=lambda p,n:data)
             self.assertEqual((target/"SokuMatch.exe").read_bytes(),b"test")

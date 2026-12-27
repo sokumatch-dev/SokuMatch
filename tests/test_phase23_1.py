@@ -181,6 +181,19 @@ class ShutdownTests(unittest.TestCase):
             self.l.restart_after_exit()
         self.l.root.destroy.assert_called_once()
 
+    def test_settings_recovery_failure_never_restarts(self):
+        self.l.direct=False
+        mid="a"*32
+        self.l.restart_mid=mid
+        (self.folder/"integration-status.ini").write_text(
+            f"[Integration]\nmatch_id={mid}\nstate=restart_required\nrematch=restart\n",encoding="utf-16")
+        self.l.process.poll.return_value=0
+        with patch.object(gui,"cleanup_direct",side_effect=ValueError("settings conflict")):
+            self.l.poll()
+        self.l.root.after.assert_not_called()
+        self.assertIsNone(self.l.process)
+        self.assertTrue((self.folder/"launcher-direct_cleanup.json").is_file())
+
     def test_timeout_never_restarts(self):
         self.l.restart_mid="a"*32
         self.l.process.poll.return_value=0
