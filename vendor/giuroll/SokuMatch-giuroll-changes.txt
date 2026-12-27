@@ -1,0 +1,12 @@
+SokuMatch bundled Giuroll information
+Upstream: Giuroll 0.6.18 (Giufin, Hagb), MIT License; see LICENSE-giuroll.txt.
+Upstream project: https://github.com/Hagb/giuroll-hagb
+Stock DLL upstream build: see verifiable-source-code-and-build.url.
+giuroll-live.dll is not the stock DLL. The project build applies SokuMatch-giuroll-patch.py
+to the pinned source commit 53535bdcfcbc3c7e8fef2547bf21ea7c598580e2.
+The patch checks the source blob before making its narrow settings-ABI changes.
+It adds the exported ABI version and settings apply function, bounds checks, game-thread,
+menu-state and battle-state checks. No new network path is added by this patch.
+The build checks the x86 PE exports and pins the produced DLL SHA-256.
+The release package manifest records the actual DLL digest.
+This notice distinguishes the stock build link from the SokuMatch-specific changes.

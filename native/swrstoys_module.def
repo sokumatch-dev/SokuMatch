@@ -1,0 +1,4 @@
+LIBRARY SokuRankModule
+EXPORTS
+    CheckVersion
+    Initialize

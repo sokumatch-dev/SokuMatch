@@ -1,0 +1,72 @@
+name: Windows build and provenance
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build pinned Giuroll source with documented patch
+        shell: pwsh
+        run: ./BUILD_GIUROLL.ps1
+      - name: Build environment
+        shell: cmd
+        run: |
+          python -m venv .build-venv
+          .build-venv\Scripts\python.exe -m pip install -r requirements-build.txt
+      - name: Regression tests (local fixtures only)
+        shell: pwsh
+        run: |
+          $gitOpenSSL = Join-Path $env:ProgramFiles 'Git\usr\bin'
+          if (Test-Path (Join-Path $gitOpenSSL 'openssl.exe')) { $env:Path = "$gitOpenSSL;$env:Path" }
+          foreach ($name in @('test_compat442','test_sokumatch43','test_settings','test_connection443','test_update444','test_ini445','test_p2p446','test_navigation447','test_front448','test_release100','test_privacy102','test_consent103','test_security105','test_auto_launch','test_compat_copy','test_phase28','test_phase32','test_phase40_hotfix4','test_phase40_hotfix6','test_discord41','test_signup','test_phase40_hotfix7','test_phase35','test_phase40','test_phase40_hotfix8')) {
+            & .build-venv\Scripts\python.exe -m unittest discover -s tests -p "$name.py" -v
+            if ($LASTEXITCODE -ne 0) { throw "Regression test failed: $name" }
+          }
+      - name: Windows package and extracted self-test
+        shell: cmd
+        run: call BUILD_WINDOWS.bat
+      - name: Verify archive and produce public artifact
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist/SokuMatch-Windows-EXPERIMENTAL-*.zip
+          if (@($zip).Count -ne 1) { throw 'Expected one ZIP' }
+          $r = Get-Content dist/extracted-smoke.json -Raw | ConvertFrom-Json
+          $digest = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($r.status -ne 'pass' -or $r.game_executed -ne $false -or $r.release_validated -ne $false -or $digest -ne $r.archive_sha256) { throw 'Smoke evidence invalid' }
+          New-Item -ItemType Directory -Path release | Out-Null
+          $name = 'SokuMatch-Windows-v' + (python -c 'from sokurank import __version__; print(__version__)') + '.zip'
+          Copy-Item $zip.FullName "release/$name"
+          "$digest  $name" | Set-Content -Encoding ascii "release/$name.sha256"
+          Copy-Item dist/extracted-smoke.json release/
+          Copy-Item upstream-giuroll/Cargo.lock release/
+          python -m pip freeze | Set-Content -Encoding ascii release/build-python-tools.txt
+          rustc +nightly-2024-06-18 --version | Set-Content -Encoding ascii release/build-rust-toolchain.txt
+      - name: Attest ZIP build provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*.zip
+      - name: Upload tested ZIP and evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SokuMatch-Windows
+          path: release/
+          if-no-files-found: error
+          retention-days: 90

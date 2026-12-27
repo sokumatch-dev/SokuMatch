@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SokuRank | ランキング</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="ranking.js"></script>
+</head>
+<body>
+<header><div class="shell brand"><span class="mark" aria-hidden="true">SR</span><strong>SokuRank</strong><span class="tag">TRIAL</span></div></header>
+<main class="shell">
+<section class="intro"><p class="eyebrow">HISOUTENSOKU COMMUNITY</p><h1>ランクマッチランキング</h1><p>試験環境のレーティングと対戦成績を確認できます。</p><p id="status" role="status">読み込み中…</p></section>
+<section class="metrics" aria-label="ランキング概要">
+<div><span>登録プレイヤー</span><strong id="players">—</strong></div>
+<div><span>最高レーティング</span><strong id="top">—</strong></div>
+<div><span>集計対戦数</span><strong id="games">—</strong></div>
+</section>
+<section class="ranking">
+<div class="toolbar"><h2>プレイヤー一覧</h2><label><span>プレイヤー検索</span><input id="search" type="search" placeholder="名前で検索"></label><label><span>並べ替え</span><select id="sort"><option value="rating">レーティング順</option><option value="wins">勝利数順</option><option value="rate">勝率順</option></select></label></div>
+<div class="scroll"><table><thead><tr><th scope="col">順位</th><th scope="col">プレイヤー</th><th scope="col">Rating</th><th scope="col">勝利</th><th scope="col">敗北</th><th scope="col">勝率</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="empty" hidden>該当するプレイヤーはいません。</p>
+</section>
+<section class="ranking extra"><div class="toolbar"><h2>対戦履歴</h2><label><span>対戦モード</span><select id="historyMode"><option value="all">すべて</option><option value="ranked">ランク</option><option value="free">フリー</option></select></label><label><span>名前で絞り込み</span><input id="historySearch" type="search"></label></div><div class="scroll"><table><thead><tr><th>日時</th><th>ホスト / キャラ</th><th>スコア</th><th>ゲスト / キャラ</th><th>勝者</th><th>レート変動 (H/G)</th></tr></thead><tbody id="historyRows"></tbody></table></div><p id="historyEmpty" hidden>表示できる試験対戦はありません。</p></section>
+<section class="ranking extra"><div class="toolbar"><h2>キャラクター別ランキング</h2><label><span>キャラクター</span><select id="character"><option value="">キャラクターを選択</option></select></label><label><span>対戦モード</span><select id="characterMode"><option value="ranked">ランク</option><option value="free">フリー</option></select></label><label><span>並べ替え</span><select id="characterSort"><option value="wins">勝利数</option><option value="rate">勝率</option><option value="games">対戦数</option></select></label></div><div class="scroll"><table><thead><tr><th>順位</th><th>プレイヤー</th><th>勝利</th><th>敗北</th><th>勝率</th></tr></thead><tbody id="characterRows"></tbody></table></div><p id="characterEmpty">キャラクターを選択してください。</p></section>
+<section class="ranking extra"><div class="toolbar"><h2>プレイヤープロフィール</h2><label><span>プレイヤー</span><select id="profilePlayer"><option value="">選択してください</option></select></label></div><div id="profileSummary" class="profile-summary" role="status">プレイヤーを選択してください。</div><div class="scroll"><table><thead><tr><th>キャラクター</th><th>ランク勝利</th><th>ランク敗北</th><th>勝率</th><th>フリー戦績</th></tr></thead><tbody id="profileCharacters"></tbody></table></div><div class="toolbar"><h2>最近の対戦（公開履歴内）</h2></div><div class="scroll"><table><thead><tr><th>日時</th><th>相手</th><th>使用キャラ</th><th>スコア</th><th>結果</th><th>レート変動</th></tr></thead><tbody id="profileMatches"></tbody></table></div></section>
+<footer>試験データのみ · 正式なレーティングではありません。</footer>
+</main>
+</body></html>

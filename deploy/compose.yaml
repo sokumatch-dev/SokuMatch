@@ -1,0 +1,15 @@
+services:
+  coordinator:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["serve", "/state/room", "--bind", "0.0.0.0", "--allow-remote"]
+    ports:
+      - "8443:8443/tcp"
+      - "8444:8444/udp"
+    volumes:
+      - ./state:/state
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

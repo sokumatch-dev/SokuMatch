@@ -1,0 +1,5 @@
+**
+!sokurank/
+!sokurank/*.py
+!deploy/
+!deploy/Dockerfile
