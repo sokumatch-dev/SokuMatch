@@ -1,6 +1,6 @@
 {
   "build_run_id": "52114847209",
   "expected_sha256": "9b28b6041c222da33b6016f8b4a0d0edd2f4d8ed029b747163f71aab45c29685",
-  "release_tag": "v1.0.7-rc.3",
+  "release_tag": "v1.0.7",
   "verify_only": false
 }
