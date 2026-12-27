@@ -28,6 +28,28 @@ class SignedTests(unittest.TestCase):
   m=dict(self.m,version="1.0.3",file="SokuMatch-Windows-EXPERIMENTAL-v1.0.3.zip")
   with patch.object(p,"RELEASE_PUBLIC_KEY",self.pub),self.assertRaises(ValueError):
    p.signed_release(lambda path,n:json.dumps(self.envelope(m)).encode())
+ def test_stale_is_distinguished_and_blocks_startup(self):
+  m=dict(self.m,version="1.0.6",file="SokuMatch-Windows-EXPERIMENTAL-v1.0.6.zip")
+  with patch.object(p,"RELEASE_PUBLIC_KEY",self.pub),patch.object(p,"retry_fetch",return_value=json.dumps(self.envelope(m)).encode()),patch.object(p,"install") as install:
+   with self.assertRaises(p.UpdateError) as caught:p.startup(Path("."))
+   self.assertEqual(caught.exception.stage,"feed_stale")
+   install.assert_not_called()
+ def test_equal_version_can_start_without_install(self):
+  with patch.object(p,"RELEASE_PUBLIC_KEY",self.pub),patch.object(p,"retry_fetch",return_value=json.dumps(self.envelope(self.m)).encode()),patch.object(p,"install") as install:
+   self.assertIsNone(p.startup(Path(".")))
+   install.assert_not_called()
+ def test_bad_signature_on_old_version_is_invalid_not_stale(self):
+  e=self.envelope(self.m);e["manifest"].update(version="1.0.6",file="SokuMatch-Windows-EXPERIMENTAL-v1.0.6.zip")
+  with patch.object(p,"RELEASE_PUBLIC_KEY",self.pub),patch.object(p,"retry_fetch",return_value=json.dumps(e).encode()),patch.object(p,"install") as install:
+   with self.assertRaises(p.UpdateError) as caught:p.startup(Path("."))
+   self.assertEqual(caught.exception.stage,"feed_invalid")
+   install.assert_not_called()
+ def test_transport_and_certificate_codes(self):
+  for exc,stage in [(TimeoutError(),"feed_transport"),(p.signup.SignupError("secret"),"feed_certificate"),(ValueError("secret"),"feed_response")]:
+   with self.subTest(stage=stage),patch.object(p,"retry_fetch",side_effect=exc),patch.object(p,"install") as install:
+    with self.assertRaises(p.UpdateError) as caught:p.startup(Path("."))
+    self.assertEqual(str(caught.exception),stage)
+    install.assert_not_called()
  def test_finished_helper_cleanup(self):
   with tempfile.TemporaryDirectory() as tmp:
    parent=Path(tmp)
@@ -40,3 +62,4 @@ class SignedTests(unittest.TestCase):
    self.assertTrue((parent/"SokuMatch-update-newnew01").exists())
    self.assertTrue((parent/"SokuMatch-update-pending1").exists())
 if __name__=="__main__":unittest.main()
+
