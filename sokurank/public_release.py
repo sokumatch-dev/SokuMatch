@@ -11,12 +11,19 @@ class UpdateError(ValueError):
         self.stage=stage
         super().__init__(stage)
 class TemporaryReleaseError(ValueError):pass
-STAGES={"feed","game_running","local_cleanup","pending_match_recovery","download","verify_package","existing_target","save_release","launch"}
+class SignedFeedError(ValueError):
+    """A bounded diagnostic code; never expose a raw transport or signing error."""
+    def __init__(self,stage):
+        self.stage=stage
+        super().__init__(stage)
+STAGES={"feed","feed_transport","feed_certificate","feed_response","feed_invalid","feed_stale","game_running","local_cleanup","pending_match_recovery","download","verify_package","existing_target","save_release","launch"}
 CHUNK=1024*1024
 MAX=64*1024*1024
 def fetch(path,limit,pem=None):
     # Certificate is checked against the embedded fingerprint before any request.
-    pem=pem or signup.certificate()
+    if pem is None:
+        try:pem=signup.certificate()
+        except ValueError as exc:raise signup.SignupError("invalid update certificate") from exc
     ctx=ssl.create_default_context(cadata=pem);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
     with_connection=http.client.HTTPSConnection(signup.HOST,signup.PORT,context=ctx,timeout=7)
     try:
@@ -40,13 +47,20 @@ def feed(fetcher=fetch):
         if m["channel"]!="experimental" or m["file"]!=f'SokuMatch-Windows-EXPERIMENTAL-v{m["version"]}.zip' or type(m["size"]) is not int or not 0<m["size"]<=MAX or not isinstance(m["sha256"],str) or not re.fullmatch("[0-9a-f]{64}",m["sha256"]):raise ValueError("invalid release")
     return obj
 def signed_release(fetcher=fetch):
-    raw=fetcher("/v1/release/feed-v2",16384)
-    if len(raw)>16384:raise ValueError("signed feed too large")
-    envelope=json.loads(raw)
-    # Verify every response, even a current/older version. Never fall back to unsigned feed.
-    m=verify_envelope(envelope,RELEASE_PUBLIC_KEY,"0.0.0")
-    if m is None or m["size"]>MAX or version(m["version"])<version(__version__):
-        raise ValueError("signed release stale or invalid")
+    try:raw=fetcher("/v1/release/feed-v2",16384)
+    except (signup.SignupError,ssl.SSLCertVerificationError) as exc:raise SignedFeedError("feed_certificate") from exc
+    except (TemporaryReleaseError,OSError,http.client.HTTPException) as exc:raise SignedFeedError("feed_transport") from exc
+    except (ValueError,TypeError,KeyError) as exc:raise SignedFeedError("feed_response") from exc
+    try:
+        if len(raw)>16384:raise ValueError("signed feed too large")
+        envelope=json.loads(raw)
+        # Verify every response, even a current/older version. Never fall back to unsigned feed.
+        m=verify_envelope(envelope,RELEASE_PUBLIC_KEY,"0.0.0")
+        if m is None or m["size"]>MAX:raise ValueError("invalid release")
+        v=version(m["version"])
+    except (ValueError,TypeError,KeyError) as exc:raise SignedFeedError("feed_invalid") from exc
+    # Only a cryptographically verified, otherwise valid older release is stale.
+    if v<version(__version__):raise SignedFeedError("feed_stale")
     return m
 def announcement(f,current=__version__):
     m=f["release"];notice=f["notice"]
@@ -124,6 +138,7 @@ def install(m,root,*,fetcher=None):
     return target
 def startup(root):
     try:m=signed_release(lambda p,n:retry_fetch(p,n))
+    except SignedFeedError as exc:raise UpdateError(exc.stage) from exc
     except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException) as exc:raise UpdateError("feed") from exc
     if version(m["version"])<=version(__version__):return None
     # Never update while the game runs or while cleanup is pending.
@@ -137,3 +152,4 @@ def startup(root):
     try:return install(m,root)
     except UpdateError:raise
     except (OSError,ValueError,TypeError,KeyError) as exc:raise UpdateError("save_release") from exc
+

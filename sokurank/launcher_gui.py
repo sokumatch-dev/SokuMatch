@@ -316,8 +316,9 @@ class Launcher:
         try:
             atomic_write(CONFIG/"update-status.json",json.dumps({"version":__version__,"status":"failed","stage":reason}).encode())
         except OSError:pass
-        description={"feed":"更新情報の取得","game_running":"ゲーム終了確認","local_cleanup":"以前の起動環境の復旧","pending_match_recovery":"未確認の中断対戦","download":"ZIPダウンロード","verify_package":"ZIP整合性検証","existing_target":"同名の更新先フォルダーの検証","save_release":"更新先への保存","launch":"新版の起動"}.get(reason,"原因不明")
-        retry=prompt(self.root,"更新確認に失敗",f"実行中：v{display_version()}\n更新に失敗しました（{description} / {reason}）。旧版のまま対戦を開始しません。\n全ゲームを終了し、書き込み可能な場所と通信を確認してください。最新版ZIPの手動展開でも復旧できます。",ok="再試行")
+        description={"feed":"更新情報の取得","feed_transport":"更新サーバーとの通信","feed_certificate":"サーバー証明書の検証","feed_response":"更新サーバーの応答","feed_invalid":"更新情報の形式・署名検証","feed_stale":"署名済み更新情報が実行中の版より古い","game_running":"ゲーム終了確認","local_cleanup":"以前の起動環境の復旧","pending_match_recovery":"未確認の中断対戦","download":"ZIPダウンロード","verify_package":"ZIP整合性検証","existing_target":"同名の更新先フォルダーの検証","save_release":"更新先への保存","launch":"新版の起動"}.get(reason,"原因不明")
+        guidance={"feed_stale":"配信中の版と実行中の版が一致していません。検証版の利用可否を配布元に確認してください。","feed_invalid":"署名または更新情報を検証できません。配布元に確認してください。","feed_certificate":"証明書を検証できません。PCの時刻と配布元の案内を確認してください。","feed_transport":"通信環境と更新サーバーの稼働状況を確認してください。","feed_response":"更新サーバーの応答を確認できません。配布元に確認してください。"}.get(reason,"全ゲームを終了し、書き込み可能な場所と通信を確認してください。")
+        retry=prompt(self.root,"更新確認に失敗",f"実行中：v{__version__}\n更新に失敗しました（{description} / {reason}）。対戦を開始しません。\n{guidance}",ok="再試行")
         if retry:self.root.after(100,self.startup_update)
         else:self.root.destroy()
     def direct_start(self):
@@ -1088,3 +1089,4 @@ def main():
     if launcher is not None and launcher.hard_exit_requested and getattr(sys,"frozen",False):
         os._exit(0)
 if __name__=="__main__":main()
+
