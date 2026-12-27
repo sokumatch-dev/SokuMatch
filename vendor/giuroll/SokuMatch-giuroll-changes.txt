@@ -5,6 +5,7 @@ Stock DLL upstream build: see verifiable-source-code-and-build.url.
 giuroll-live.dll is not the stock DLL. The project build applies SokuMatch-giuroll-patch.py
 to the pinned source commit 53535bdcfcbc3c7e8fef2547bf21ea7c598580e2.
 The patch checks the source blob before making its narrow settings-ABI changes.
+Windows CRLF checkouts are normalized to LF only if the original pinned blob ID matches.
 It adds the exported ABI version and settings apply function, bounds checks, game-thread,
 menu-state and battle-state checks. No new network path is added by this patch.
 The build checks the x86 PE exports and pins the produced DLL SHA-256.

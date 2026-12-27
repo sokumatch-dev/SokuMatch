@@ -35,7 +35,13 @@ pub extern "C" fn sokurank_apply_settings_v1(delay:u32, rollback:u32,
 }
 '''
 def patch(raw):
-    if hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()!=BLOB:
+    # Git for Windows can convert the checked-out LF blob to CRLF. Accept
+    # only the canonical bytes after newline normalization, never a new hash.
+    def blob_id(data):
+        return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+    if blob_id(raw)!=BLOB:
+        raw=raw.replace(b"\r\n",b"\n")
+    if blob_id(raw)!=BLOB:
         raise ValueError("Unrecognized upstream lib.rs")
     old=b"*lock = true;\n            true"
     if raw.count(old)!=1:raise ValueError("Unexpected init")

@@ -4,7 +4,7 @@ function Check-Native { if ($LASTEXITCODE -ne 0) { throw "Command failed: $LASTE
 $commit = '53535bdcfcbc3c7e8fef2547bf21ea7c598580e2'
 $upstream = Join-Path $PSScriptRoot 'upstream-giuroll'
 if (Test-Path $upstream) { throw 'Remove or move the previous upstream-giuroll directory before rebuilding.' }
-git clone --no-checkout https://github.com/Hagb/giuroll-hagb.git $upstream
+git clone --no-checkout --config core.autocrlf=false https://github.com/Hagb/giuroll-hagb.git $upstream
 Check-Native
 git -C $upstream checkout --detach $commit
 Check-Native
