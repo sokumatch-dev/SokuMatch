@@ -2,6 +2,7 @@ import tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch,Mock
 from sokurank import direct_launch as d,standalone as s
+from sokurank.giuroll_live_pin import LIVE_SHA256
 from sokurank.settings import NetworkSettings
 from sokurank.recovery import begin_session,expected_game,recover_sessions
 from test_phase16 import pe
@@ -46,13 +47,18 @@ class DirectTests(unittest.TestCase):
         ini=root/"SWRSToys.ini";ini.write_text("[Module]\nGiuroll=modules/giuroll/giuroll.dll\nPalette=modules/Palette/Palette.dll\n")
         mod=self.root/"SokuRankModule.dll";pe(mod)
         before={p.relative_to(root):p.read_bytes() for p in root.rglob("*") if p.is_file()}
-        run=self.prepare(swrstoys=True,module=mod)
-        record=d._record(run);raw=Path(record["ini"]).read_text()
-        self.assertIn("; disabled for SokuRank: Giuroll=",raw);self.assertIn("Palette=",raw);self.assertIn("SokuRankGiuroll=",raw)
-        self.assertEqual(d.digest(record["giuroll"]),s.GIUROLL_SHA256)
-        for p,b in before.items():self.assertEqual((root/p).read_bytes(),b)
-        d.cleanup_direct(run,stopped=self.stopped)
-        self.assertEqual(before,{p.relative_to(root):p.read_bytes() for p in root.rglob("*") if p.is_file()})
+        for stock in (False,True):
+            with self.subTest(stock_giuroll=stock):
+                run=self.prepare(swrstoys=True,module=mod,stock_giuroll=stock)
+                record=d._record(run);raw=Path(record["ini"]).read_text()
+                self.assertIn("; disabled for SokuRank: Giuroll=",raw);self.assertIn("Palette=",raw);self.assertIn("SokuRankGiuroll=",raw)
+                # Compare to the independent build pin, not merely any allowed hash.
+                expected=s.GIUROLL_SHA256 if stock or not LIVE_SHA256 else LIVE_SHA256
+                self.assertEqual(record["giuroll_sha256"],expected)
+                self.assertEqual(d.digest(record["giuroll"]),expected)
+                for p,b in before.items():self.assertEqual((root/p).read_bytes(),b)
+                d.cleanup_direct(run,stopped=self.stopped)
+                self.assertEqual(before,{p.relative_to(root):p.read_bytes() for p in root.rglob("*") if p.is_file()})
     def test_recovery_uses_original_executable(self):
         run=self.prepare();begin_session(run,"standalone",True,pid=42,game_path=self.game)
         self.assertTrue(expected_game(run).samefile(self.game))

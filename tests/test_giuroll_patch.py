@@ -1,9 +1,11 @@
 """Exercise the exact-blob gate with Windows checkout line endings."""
 import hashlib
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from sokurank import giuroll_live, standalone
 
 SOURCE = Path(__file__).resolve().parents[1] / "vendor/giuroll/SokuMatch-giuroll-patch.py"
 SPEC = importlib.util.spec_from_file_location("giuroll_patch", SOURCE)
@@ -40,6 +42,28 @@ class GiurollPatchTests(unittest.TestCase):
         with patch.object(MOD, "BLOB", blob_id(b"unexpected\n")):
             with self.assertRaisesRegex(ValueError, "Unexpected init"):
                 MOD.patch(b"unexpected\n")
+
+
+class GiurollSelectionTests(unittest.TestCase):
+    def test_live_default_stock_explicit_and_tampered_live_rejected(self):
+        # A synthetic DLL fixture is only hashed, never loaded or executed.
+        with tempfile.TemporaryDirectory() as temp:
+            vendor = Path(temp)
+            stock = standalone.VENDOR / "giuroll.dll"
+            (vendor / "giuroll.dll").write_bytes(stock.read_bytes())
+            live = vendor / "giuroll-live.dll"
+            live.write_bytes(b"synthetic built Giuroll fixture")
+            pin = standalone.digest(live)
+            with patch.object(giuroll_live, "LIVE_SHA256", pin):
+                self.assertEqual(giuroll_live.select(vendor), (live, pin))
+                self.assertEqual(giuroll_live.select(vendor, True),
+                                 (vendor / "giuroll.dll", standalone.GIUROLL_SHA256))
+                live.write_bytes(b"tampered fixture")
+                with self.assertRaisesRegex(ValueError, "Giuroll mismatch"):
+                    giuroll_live.select(vendor)
+            with patch.object(giuroll_live, "LIVE_SHA256", None):
+                self.assertEqual(giuroll_live.select(vendor),
+                                 (vendor / "giuroll.dll", standalone.GIUROLL_SHA256))
 
 
 if __name__ == "__main__":
