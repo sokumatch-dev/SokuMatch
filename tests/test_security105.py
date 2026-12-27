@@ -61,5 +61,83 @@ class SignedTests(unittest.TestCase):
    self.assertFalse((parent/"SokuMatch-update-oldold01").exists())
    self.assertTrue((parent/"SokuMatch-update-newnew01").exists())
    self.assertTrue((parent/"SokuMatch-update-pending1").exists())
-if __name__=="__main__":unittest.main()
 
+import base64, hashlib, json, sys, tempfile, types, unittest
+from pathlib import Path
+from unittest.mock import patch
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+import launcher_entry as preview
+
+class IsolatedPreviewTests(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory(); self.addCleanup(td.cleanup)
+        self.root = Path(td.name)
+        self.key = Ed25519PrivateKey.generate()
+        self.public = base64.b64encode(self.key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
+        self.now = 1798370000
+        files = []
+        for name in ["SokuMatch.exe", "build/d3d9.dll", "build/SokuRankModule.dll"]:
+            p = self.root / name; p.parent.mkdir(exist_ok=True)
+            data = ("fixture:" + name).encode(); p.write_bytes(data)
+            files.append({"path":name,"size":len(data),"sha256":hashlib.sha256(data).hexdigest()})
+        raw = json.dumps({"version":preview.__version__,"experimental":True,"files":files}).encode()
+        (self.root/"manifest.json").write_bytes(raw)
+        self.m = {"schema":1,"audience":preview.AUDIENCE,"channel":preview.CHANNEL,"version":preview.__version__,
+                  "manifest_sha256":hashlib.sha256(raw).hexdigest(),"archive_sha256":"a"*64,
+                  "issued_at":self.now-60,"expires_at":self.now+3600}
+        self.sign()
+
+    def sign(self, change=None, key=None):
+        m=dict(self.m,**(change or {}))
+        env={"manifest":m,"signature":base64.b64encode((key or self.key).sign(preview.canonical(m))).decode()}
+        (self.root/preview.AUTH).write_text(json.dumps(env), encoding="utf-8")
+
+    def verify(self, now=None):
+        return preview.verify_package(self.root,public_key=self.public,now=self.now if now is None else now)
+
+    def test_valid(self):
+        self.assertEqual(self.verify()["verified_files"],3)
+    def test_no_authorization(self):
+        (self.root/preview.AUTH).unlink()
+        with self.assertRaises(OSError): self.verify()
+    def test_wrong_key(self):
+        self.sign(key=Ed25519PrivateKey.generate())
+        with self.assertRaises(InvalidSignature): self.verify()
+    def test_wrong_channel(self):
+        self.sign({"channel":"experimental"})
+        with self.assertRaises(ValueError): self.verify()
+    def test_wrong_version(self):
+        self.sign({"version":"1.0.6"})
+        with self.assertRaises(ValueError): self.verify()
+    def test_expiry(self):
+        with self.assertRaises(ValueError): self.verify(now=self.m["expires_at"])
+    def test_tamper_manifest(self):
+        p=self.root/"manifest.json";p.write_bytes(p.read_bytes()+b" ")
+        with self.assertRaises(ValueError): self.verify()
+    def test_tamper_file(self):
+        p=self.root/"SokuMatch.exe";p.write_bytes(b"X"+p.read_bytes()[1:])
+        with self.assertRaises(ValueError): self.verify()
+    def test_extra_file(self):
+        (self.root/"untrusted.dll").write_bytes(b"x")
+        with self.assertRaises(ValueError): self.verify()
+    def test_missing_file(self):
+        (self.root/"build/d3d9.dll").unlink()
+        with self.assertRaises(ValueError): self.verify()
+    def test_normal_routes_are_rejected(self):
+        stub=types.SimpleNamespace(ROOT=self.root,VENDOR=self.root)
+        with patch.dict(sys.modules,{"sokurank.standalone":stub}), patch.object(preview,"preview_gui") as gui:
+            for args in (["--setup"],["--discord-login"],["--lan-host"],["--apply-inplace","x"],["--repair-swrstoys"]):
+                self.assertEqual(preview.main(args),2)
+            gui.assert_not_called()
+    def test_no_network_on_verification_only(self):
+        stub=types.SimpleNamespace(ROOT=self.root,VENDOR=self.root)
+        with patch.dict(sys.modules,{"sokurank.standalone":stub}), patch.object(preview,"PREVIEW_KEY",self.public), patch.object(preview,"offline_adapter_check",side_effect=AssertionError("no network check")):
+            with patch.object(preview,"verify_package",return_value={"version":"1.0.7","verified_files":3,"archive_sha256":"a"*64}):
+                with tempfile.TemporaryDirectory() as td:
+                    out=Path(td)/"result.json"
+                    self.assertEqual(preview.main(["--preview-check",str(out)]),0)
+                    self.assertFalse(json.loads(out.read_text())["network_used"])
+
+if __name__ == "__main__": unittest.main()
