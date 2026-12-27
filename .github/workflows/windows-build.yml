@@ -87,3 +87,78 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 90
+
+  verify-provenance:
+    needs: windows-build
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify newly built ZIP independently of Windows runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p verification/build
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name SokuMatch-Windows --dir verification/build
+          cd verification/build
+          version="$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' extracted-smoke.json)"
+          zip="SokuMatch-Windows-v$version.zip"
+          [[ -f "$zip" && ! -L "$zip" && -f "$zip.sha256" && ! -L "$zip.sha256" ]]
+          digest="$(sha256sum "$zip" | cut -d ' ' -f 1)"
+          [[ "$(tr -d '\r' < "$zip.sha256")" == "$(printf '%s  %s' "$digest" "$zip")" ]]
+          jq -e --arg digest "$digest" '
+            .status == "pass" and .game_executed == false and .network_used == false and
+            .release_validated == false and .archive_sha256 == $digest
+          ' extracted-smoke.json >/dev/null
+          gh attestation verify "$zip" --repo "$GITHUB_REPOSITORY" \
+            --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/windows-build.yml" \
+            --deny-self-hosted-runners --format json > provenance-verification.json
+          printf '## New build: provenance verified\n\n- ZIP: `%s`\n- SHA-256: `%s`\n- Source: `%s`\n' "$zip" "$digest" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify latest published release candidate
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rc="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -c '
+            [ .[][] | select(.draft == false and .prerelease == true and
+              (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.[1-9][0-9]*$"))) ]
+            | sort_by(.published_at) | last // empty
+          ')"
+          if [[ -z "$rc" ]]; then
+            echo "No published release candidate found."
+            exit 0
+          fi
+          tag="$(jq -er '.tag_name' <<< "$rc")"
+          version="${tag#v}"
+          version="${version%-rc.*}"
+          zip="SokuMatch-Windows-v$version.zip"
+          source="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')"
+          [[ "$source" =~ ^[a-f0-9]{40}$ ]]
+          mkdir -p verification/published
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$zip" --pattern "$zip.sha256" --dir verification/published
+          cd verification/published
+          [[ -f "$zip" && ! -L "$zip" && -f "$zip.sha256" && ! -L "$zip.sha256" ]]
+          digest="$(sha256sum "$zip" | cut -d ' ' -f 1)"
+          [[ "$(tr -d '\r' < "$zip.sha256")" == "$(printf '%s  %s' "$digest" "$zip")" ]]
+          jq -e --arg name "$zip" --arg digest "sha256:$digest" '
+            [.assets[] | select(.name == $name and .state == "uploaded" and .digest == $digest)] | length == 1
+          ' <<< "$rc" >/dev/null
+          gh attestation verify "$zip" --repo "$GITHUB_REPOSITORY" \
+            --source-digest "$source" --source-ref refs/heads/main \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/windows-build.yml" \
+            --deny-self-hosted-runners --format json > provenance-verification.json
+          printf '## Published candidate: provenance verified\n\n- Tag: `%s`\n- ZIP: `%s`\n- SHA-256: `%s`\n- Source: `%s`\n' "$tag" "$zip" "$digest" "$source" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload verification evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SokuMatch-Provenance-Verification
+          path: verification/**/provenance-verification.json
+          if-no-files-found: error
+          retention-days: 90
