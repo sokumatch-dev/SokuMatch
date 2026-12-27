@@ -1,0 +1,113 @@
+name: Prepare verified release draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Successful Windows build and provenance run ID (main branch)"
+        type: string
+        required: true
+      release_tag:
+        description: "New prerelease tag, e.g. v1.0.8-rc.1"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-draft-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-draft:
+    if: ${{ github.ref == 'refs/heads/main' && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      attestations: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Validate build and verify release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid build ID"; exit 1; }
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]] || { echo "Use a new vX.Y.Z-rc.N tag"; exit 1; }
+          run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .status == "completed" and .conclusion == "success" and
+            .head_repository.full_name == $repo and .head_branch == "main" and
+            .path == ".github/workflows/windows-build.yml" and
+            (.event == "push" or .event == "workflow_dispatch")
+          ' <<< "$run_json" >/dev/null
+          sha="$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run_json")"
+          mkdir release-assets
+          gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --name SokuMatch-Windows --dir release-assets
+          cd release-assets
+          version="$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' extracted-smoke.json)"
+          [[ "$RELEASE_TAG" == "v$version-rc."* ]] || { echo "Tag and build version differ"; exit 1; }
+          zip="SokuMatch-Windows-v$version.zip"
+          checksum="$zip.sha256"
+          for f in "$zip" "$checksum" extracted-smoke.json Cargo.lock build-python-tools.txt build-python-version.txt build-rust-toolchain.txt; do
+            [[ -f "$f" && ! -L "$f" ]] || { echo "Missing release evidence: $f"; exit 1; }
+          done
+          [[ "$(find . -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 1 ]] || { echo "Expected a single ZIP"; exit 1; }
+          digest="$(sha256sum "$zip" | cut -d ' ' -f 1)"
+          expected="$(printf '%s  %s' "$digest" "$zip")"
+          [[ "$(tr -d '\r' < "$checksum")" == "$expected" ]] || { echo "Checksum mismatch"; exit 1; }
+          jq -e --arg digest "$digest" '
+            .status == "pass" and .game_executed == false and
+            .release_validated == false and .archive_sha256 == $digest
+          ' extracted-smoke.json >/dev/null
+          gh attestation verify "$zip" --repo "$GITHUB_REPOSITORY" \
+            --source-digest "$sha" --source-ref refs/heads/main \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/windows-build.yml" \
+            --deny-self-hosted-runners --format json > provenance-verification.json
+          printf 'SOURCE_SHA=%s\nZIP_NAME=%s\nZIP_SHA256=%s\n' "$sha" "$zip" "$digest" >> "$GITHUB_ENV"
+
+      - name: Create unpublished prerelease draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq -- "$RELEASE_TAG" <<< "$releases"; then
+            echo "A release or draft already exists; no changes made"
+            exit 1
+          fi
+          tag_count="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" --jq "[.[] | select(.ref == \"refs/tags/$RELEASE_TAG\")] | length")"
+          [[ "$tag_count" == 0 ]] || { echo "Tag already exists; no changes made"; exit 1; }
+          cat > release-notes.md <<EOF
+          ## 検証用プレリリース（正式版ではありません）
+
+          公開ソースから GitHub Actions で生成した Windows 版の検証候補です。
+          Windows 実機、実ゲーム、MOD 互換性は別途検証が必要です。既存版とは別フォルダーで検証してください。
+          本番の自動更新対象ではありません。第三者による安全性保証や Authenticode 署名を意味するものではありません。
+
+          - ソースコミット: \`$SOURCE_SHA\`
+          - ビルド: https://github.com/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID
+          - 配布 ZIP: \`$ZIP_NAME\`
+          - SHA-256: \`$ZIP_SHA256\`
+          - GitHub ビルド来歴証明: 検証成功
+          EOF
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_SHA" --draft --prerelease --latest=false \
+            --title "SokuMatch $RELEASE_TAG — 検証用プレリリース" \
+            --notes-file release-notes.md \
+            "release-assets/$ZIP_NAME" "release-assets/$ZIP_NAME.sha256" \
+            release-assets/extracted-smoke.json release-assets/Cargo.lock \
+            release-assets/build-python-tools.txt release-assets/build-python-version.txt \
+            release-assets/build-rust-toolchain.txt release-assets/provenance-verification.json
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\")" > draft.json
+          jq -e --arg sha "$SOURCE_SHA" --arg name "$ZIP_NAME" --arg digest "sha256:$ZIP_SHA256" '
+            .draft == true and .prerelease == true and .target_commitish == $sha and
+            (.assets | length == 8) and
+            ([.assets[] | select(.name == $name and .digest == $digest and .state == "uploaded")] | length == 1)
+          ' draft.json >/dev/null
+          echo "Draft created and verified. Publish only after human review."
