@@ -33,6 +33,23 @@ jobs:
         run: |
           python -m venv .build-venv
           .build-venv\Scripts\python.exe -m pip install -r requirements-build.txt
+      - name: One-time read-only signed feed diagnostic (manual branch only)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v107-update-feed-diagnostics' }}
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          @'
+          from sokurank import public_release as p
+          try:
+              p.signed_release()
+          except p.SignedFeedError as exc:
+              print("signed_feed_diagnostic=" + exc.stage)
+          except Exception:
+              print("signed_feed_diagnostic=unknown")
+          else:
+              print("signed_feed_diagnostic=verified_current_or_newer")
+          '@ | & .build-venv\Scripts\python.exe -
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic execution failed' }
       - name: Regression tests (local fixtures only)
         shell: pwsh
         run: |
