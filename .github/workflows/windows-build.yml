@@ -62,8 +62,19 @@ jobs:
           "$digest  $name" | Set-Content -Encoding ascii "release/$name.sha256"
           Copy-Item dist/extracted-smoke.json release/
           Copy-Item upstream-giuroll/Cargo.lock release/
-          python -m pip freeze | Set-Content -Encoding ascii release/build-python-tools.txt
+          $buildPython = Join-Path $PWD '.build-venv\Scripts\python.exe'
+          & $buildPython -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'Build Python dependencies inconsistent' }
+          $inventory = @(& $buildPython -m pip freeze --all)
+          if ($LASTEXITCODE -ne 0 -or $inventory.Count -eq 0) { throw 'Build Python inventory missing' }
+          foreach ($pin in (Get-Content requirements-build.txt | Where-Object { $_ -match '^[A-Za-z0-9_.-]+==[^\s]+$' })) {
+            if ($inventory -notcontains $pin) { throw "Build dependency not recorded: $pin" }
+          }
+          $inventory | Set-Content -Encoding ascii release/build-python-tools.txt
+          & $buildPython --version | Set-Content -Encoding ascii release/build-python-version.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Build Python version evidence missing' }
           rustc +nightly-2024-06-18 --version | Set-Content -Encoding ascii release/build-rust-toolchain.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Rust version evidence missing' }
       - name: Attest ZIP build provenance
         if: ${{ !github.event.repository.private }}
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
