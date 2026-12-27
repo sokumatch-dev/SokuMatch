@@ -1,6 +1,9 @@
 name: Prepare verified release draft
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/release-draft-request.json']
   workflow_dispatch:
     inputs:
       build_run_id:
@@ -42,7 +45,25 @@ jobs:
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+      VERIFY_ONLY: ${{ inputs.verify_only }}
     steps:
+      - name: Read explicit release request from main
+        if: ${{ github.event_name == 'push' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          request="$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/release-draft-request.json?ref=$GITHUB_SHA" --jq '.content' | base64 -d)"
+          jq -e '
+            type == "object" and (keys == ["build_run_id", "expected_sha256", "release_tag", "verify_only"]) and
+            (.build_run_id | type == "string" and test("\\A[0-9]+\\z")) and
+            (.release_tag | type == "string" and test("\\Av[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.[1-9][0-9]*\\z")) and
+            (.expected_sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z")) and
+            (.verify_only | type == "boolean")
+          ' <<< "$request" >/dev/null
+          printf 'BUILD_RUN_ID=%s\nRELEASE_TAG=%s\nEXPECTED_SHA256=%s\nVERIFY_ONLY=%s\n' \
+            "$(jq -r .build_run_id <<< "$request")" "$(jq -r .release_tag <<< "$request")" \
+            "$(jq -r .expected_sha256 <<< "$request")" "$(jq -r .verify_only <<< "$request")" >> "$GITHUB_ENV"
+
       - name: Validate build and verify release asset
         shell: bash
         run: |
@@ -86,7 +107,7 @@ jobs:
           printf 'SOURCE_SHA=%s\nZIP_NAME=%s\nZIP_SHA256=%s\n' "$sha" "$zip" "$digest" >> "$GITHUB_ENV"
 
       - name: Create unpublished prerelease draft
-        if: ${{ !inputs.verify_only }}
+        if: ${{ env.VERIFY_ONLY == 'false' }}
         shell: bash
         run: |
           set -euo pipefail
