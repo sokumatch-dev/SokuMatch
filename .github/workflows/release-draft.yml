@@ -20,7 +20,7 @@ on:
         type: string
         required: false
       release_tag:
-        description: "New prerelease tag, e.g. v1.0.8-rc.1"
+        description: "New release tag, e.g. v1.0.8 or v1.0.8-rc.1"
         type: string
         required: true
 
@@ -56,7 +56,7 @@ jobs:
           jq -e '
             type == "object" and (keys == ["build_run_id", "expected_sha256", "release_tag", "verify_only"]) and
             (.build_run_id | type == "string" and test("\\A[0-9]+\\z")) and
-            (.release_tag | type == "string" and test("\\Av[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.[1-9][0-9]*\\z")) and
+            (.release_tag | type == "string" and test("\\Av[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[1-9][0-9]*)?\\z")) and
             (.expected_sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z")) and
             (.verify_only | type == "boolean")
           ' <<< "$request" >/dev/null
@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid build ID"; exit 1; }
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]] || { echo "Use a new vX.Y.Z-rc.N tag"; exit 1; }
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]] || { echo "Use a new vX.Y.Z or vX.Y.Z-rc.N tag"; exit 1; }
           run_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID")"
           jq -e --arg repo "$GITHUB_REPOSITORY" '
             .status == "completed" and .conclusion == "success" and
@@ -82,7 +82,8 @@ jobs:
           gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --name SokuMatch-Windows --dir release-assets
           cd release-assets
           version="$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' extracted-smoke.json)"
-          [[ "$RELEASE_TAG" == "v$version-rc."* ]] || { echo "Tag and build version differ"; exit 1; }
+          [[ "$RELEASE_TAG" == "v$version" || "$RELEASE_TAG" == "v$version-rc."* ]] || { echo "Tag and build version differ"; exit 1; }
+          [[ "$RELEASE_TAG" != "v$version" || "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "Stable draft requires exact expected SHA-256"; exit 1; }
           zip="SokuMatch-Windows-v$version.zip"
           checksum="$zip.sha256"
           for f in "$zip" "$checksum" extracted-smoke.json Cargo.lock build-python-tools.txt build-python-version.txt build-rust-toolchain.txt; do
