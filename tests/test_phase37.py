@@ -26,6 +26,16 @@ class DashboardTests(unittest.TestCase):
             self.assertNotIn("霊夢",s["hist_free0_detail"])
             self.assertIn("未対戦",s["char_free0_detail"])
             self.assertEqual(s["updated_at"],"100")
+            for locale,win,desync,char in (("en","Win","Desync","Reimu"),("zh-CN","胜利","同步异常","灵梦")):
+                loc=configparser.ConfigParser(interpolation=None)
+                loc.read(Path(tmp)/f"dashboard-status.{locale}.ini",encoding="utf-16")
+                view=loc["Dashboard"]
+                self.assertIn(win,view["hist_rank0"])
+                self.assertIn(desync,view["hist_free0"])
+                self.assertIn(char,view["hist_rank0_detail"])
+                self.assertIn("Bob secret",view["hist_rank0"])
+                self.assertNotIn("2-1",view["hist_free0"])
+                self.assertEqual(view["updated_at"],"100")
     def test_optional_fetch_failure_and_throttle(self):
         b=Bridge.__new__(Bridge)
         b.folder=Path(".");b.lan=True;b.last_dashboard=0;b.dashboard_status="unavailable";b.token="x";b.lobby=Mock()

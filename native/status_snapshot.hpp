@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_language.hpp"
 #include <cstdint>
 #include <string>
 #include <map>
@@ -8,8 +9,8 @@ namespace sokurank {
 using StatusSnapshot=std::map<std::wstring,std::wstring>;
 inline std::wstring queue_count_text(const std::wstring& value,bool fresh){
     if(!fresh||value.empty()||value.size()>7||value.find_first_not_of(L"0123456789")!=std::wstring::npos||
-        (value.size()==7&&value>L"1000000")||(value.size()>1&&value[0]==L'0'))return L"取得不可";
-    return value+L"人";
+        (value.size()==7&&value>L"1000000")||(value.size()>1&&value[0]==L'0'))return tr(L"取得不可");
+    return value+tr(L"人");
 }
 inline bool parse_status_snapshot(const std::vector<unsigned char>& b,const std::wstring& section,StatusSnapshot& out){
     if(b.size()<4||b.size()>65536||b.size()%2||b[0]!=0xff||b[1]!=0xfe)return false;

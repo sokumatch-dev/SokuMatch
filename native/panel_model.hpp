@@ -2,9 +2,9 @@
 #include "menu_model.hpp"
 #include <algorithm>
 namespace sokurank {
-enum class Screen { Main, Ranked, Free, Ranking, History, Config, Characters, Online, System, Diagnostics, Friend };
+enum class Screen { Main, Ranked, Free, Ranking, History, Config, Characters, Online, System, Diagnostics, Friend, Language };
 enum class Hit { None, Ranked, Free, Ranking, History, Config, DelayDown, DelayUp,
-    RollbackDown, RollbackUp, TargetDown, TargetUp, Auto, Stats, Save, Back, DemoPrimary, DemoSecondary, DemoAbort, DemoExtra, Characters, DashPrev, DashNext, Original, OnlineSettings, AuthRetry, RouteRelay, RouteDirect, SystemSettings, SwitchInvite, SignOut, SafeRestart, DisplayOriginal, DisplayBorderless, Diagnostics, DiagnosticSave, DashFilter, DashRefresh, PingLimit, AvoidRepeat, FriendOpen, FriendDigit0, FriendDigit1, FriendDigit2, FriendDigit3, FriendDigit4, FriendDigit5, FriendDigit6, FriendDigit7, FriendRandom, FriendSearch };
+    RollbackDown, RollbackUp, TargetDown, TargetUp, Auto, Stats, Save, Back, DemoPrimary, DemoSecondary, DemoAbort, DemoExtra, Characters, DashPrev, DashNext, Original, OnlineSettings, AuthRetry, RouteRelay, RouteDirect, SystemSettings, SwitchInvite, SignOut, SafeRestart, DisplayOriginal, DisplayBorderless, Diagnostics, DiagnosticSave, DashFilter, DashRefresh, PingLimit, AvoidRepeat, FriendOpen, FriendDigit0, FriendDigit1, FriendDigit2, FriendDigit3, FriendDigit4, FriendDigit5, FriendDigit6, FriendDigit7, FriendRandom, FriendSearch, LanguageOpen, LanguageJa, LanguageEn, LanguageZh };
 struct Panel {
     Screen screen=Screen::Main;
     Screen diagnostics_from=Screen::Online;
@@ -29,7 +29,13 @@ struct Panel {
             static constexpr Hit rows[]={Hit::Ranked,Hit::Free,Hit::Ranking,Hit::History,Hit::Config,Hit::Characters};
             return (y-48)%42<38?rows[(y-48)/42]:Hit::None;
         }
+        if(screen==Screen::Language&&x>=14&&x<306){
+            if(y>=88&&y<124)return Hit::LanguageJa;
+            if(y>=132&&y<168)return Hit::LanguageEn;
+            if(y>=176&&y<212)return Hit::LanguageZh;
+        }
         if(screen==Screen::Config){
+            if(x>=14&&x<160&&y>=302&&y<338)return Hit::LanguageOpen;
             if(y>=48&&y<84)return x>=208&&x<248?Hit::DelayDown:x>=264&&x<304?Hit::DelayUp:Hit::None;
             if(y>=88&&y<124)return x>=208&&x<248?Hit::RollbackDown:x>=264&&x<304?Hit::RollbackUp:Hit::None;
             if(y>=128&&y<164)return x>=208&&x<248?Hit::TargetDown:x>=264&&x<304?Hit::TargetUp:Hit::None;
@@ -66,7 +72,7 @@ struct Panel {
     void activate(Hit h){
         if(h==Hit::None)return;
         if(h==Hit::Diagnostics&&(screen==Screen::Online||screen==Screen::Ranked||screen==Screen::Free)){diagnostics_from=screen;screen=Screen::Diagnostics;return;}
-        if(h==Hit::Back){if(screen==Screen::Diagnostics){screen=diagnostics_from;return;}if(screen==Screen::System){screen=Screen::Online;return;}if(screen==Screen::Online){screen=Screen::Config;return;}leave();return;}
+        if(h==Hit::Back){if(screen==Screen::Diagnostics){screen=diagnostics_from;return;}if(screen==Screen::Language){screen=Screen::Config;return;}if(screen==Screen::System){screen=Screen::Online;return;}if(screen==Screen::Online){screen=Screen::Config;return;}leave();return;}
         if(screen==Screen::Main){
             switch(h){
                 case Hit::Ranked:screen=Screen::Ranked;break;
@@ -84,6 +90,7 @@ struct Panel {
         if(h==Hit::DashFilter&&(screen==Screen::History||screen==Screen::Characters)){filter=(filter+1)%(screen==Screen::History?3:2);page=0;return;}
         if(screen==Screen::Online&&h==Hit::SystemSettings){screen=Screen::System;return;}
         if(screen!=Screen::Config)return;
+        if(h==Hit::LanguageOpen){screen=Screen::Language;return;}
         if(h==Hit::OnlineSettings){screen=Screen::Online;return;}
         saved_notice=false;save_error=false;
         switch(h){

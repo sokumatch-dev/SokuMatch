@@ -1,4 +1,5 @@
 #pragma once
+#include "ui_language.hpp"
 #include "panel_model.hpp"
 #include <array>
 #include <algorithm>
@@ -37,37 +38,37 @@ inline std::vector<MatchButton> match_buttons(const MatchUi& s,Screen screen){
     const bool idle=s.state==L"idle"||s.state==L"cancelled"||s.state==L"expired"||s.state==L"failed";
     // Fresh start has no old match ID; terminal used sessions must match mode.
     if(idle&&!s.used){
-        add(Hit::DemoPrimary,L"対戦相手を検索",screen==Screen::Ranked?"start_ranked":"start_free");
-        if(s.continuous&&s.state==L"idle")add(Hit::DemoExtra,s.auto_search?L"自動検索を停止":L"自動検索を有効化",s.auto_search?"auto_off":"auto_on");
+        add(Hit::DemoPrimary,tr(L"対戦相手を検索"),screen==Screen::Ranked?"start_ranked":"start_free");
+        if(s.continuous&&s.state==L"idle")add(Hit::DemoExtra,s.auto_search?tr(L"自動検索を停止"):tr(L"自動検索を有効化"),s.auto_search?"auto_off":"auto_on");
         return out;
     }
     if(s.mode!=mode&&terminal_searchable(s)){
-        add(Hit::DemoPrimary,L"対戦相手を検索",screen==Screen::Ranked?"start_ranked":"start_free");
+        add(Hit::DemoPrimary,tr(L"対戦相手を検索"),screen==Screen::Ranked?"start_ranked":"start_free");
         return out;
     }
     if(s.mode!=mode||s.mid==L"-"){
-        if(s.mode==mode&&s.state==L"waiting"){add(Hit::DemoAbort,L"検索中止","cancel");if(s.auto_search)add(Hit::DemoExtra,L"自動検索停止","auto_off");}
+        if(s.mode==mode&&s.state==L"waiting"){add(Hit::DemoAbort,tr(L"検索中止"),"cancel");if(s.auto_search)add(Hit::DemoExtra,tr(L"自動検索停止"),"auto_off");}
         return out;
     }
-    if(s.state==L"waiting"){add(Hit::DemoAbort,L"検索中止","cancel");if(s.auto_search)add(Hit::DemoExtra,L"自動検索停止","auto_off");return out;}
-    if(s.state==L"approval"){if(s.ping_allowed)add(Hit::DemoPrimary,L"対戦を承認","accept");add(Hit::DemoSecondary,L"辞退","decline");}
-    else if(s.state==L"probing"||s.state==L"waiting_peer")add(Hit::DemoSecondary,L"辞退","decline");
-    else if(s.state==L"ready"&&!s.used)add(Hit::DemoAbort,L"接続前中止","cancel");
+    if(s.state==L"waiting"){add(Hit::DemoAbort,tr(L"検索中止"),"cancel");if(s.auto_search)add(Hit::DemoExtra,tr(L"自動検索停止"),"auto_off");return out;}
+    if(s.state==L"approval"){if(s.ping_allowed)add(Hit::DemoPrimary,tr(L"対戦を承認"),"accept");add(Hit::DemoSecondary,tr(L"辞退"),"decline");}
+    else if(s.state==L"probing"||s.state==L"waiting_peer")add(Hit::DemoSecondary,tr(L"辞退"),"decline");
+    else if(s.state==L"ready"&&!s.used)add(Hit::DemoAbort,tr(L"接続前中止"),"cancel");
     else if(s.state==L"complete"|| (s.state==L"disputed"&&(s.reason==L"desync_reported"||s.reason==L"game_interrupted"))){
-        if(retry_open(s.rematch))add(Hit::DemoPrimary,s.rematch==L"invited"?L"再戦を承認":L"同じ相手と再戦","rematch");
-        else if(!s.recovered&&s.state==L"disputed"&&s.rematch==L"restart")add(Hit::DemoPrimary,L"再起動して再戦","restart_retry");
-        if(retry_cancel(s.rematch))add(Hit::DemoSecondary,L"再戦取消","rematch_cancel");
-        if(s.recovered&&next_open(s.rematch))add(Hit::DemoAbort,L"復旧を終了","recovery_dismiss");
-        else if(s.rearm&&next_open(s.rematch))add(Hit::DemoAbort,L"次の相手","next");
-        if(s.continuous&&s.state==L"complete")add(Hit::DemoExtra,s.auto_search?L"自動検索を停止":L"自動検索を有効化",s.auto_search?"auto_off":"auto_on");
+        if(retry_open(s.rematch))add(Hit::DemoPrimary,s.rematch==L"invited"?tr(L"再戦を承認"):tr(L"同じ相手と再戦"),"rematch");
+        else if(!s.recovered&&s.state==L"disputed"&&s.rematch==L"restart")add(Hit::DemoPrimary,tr(L"再起動して再戦"),"restart_retry");
+        if(retry_cancel(s.rematch))add(Hit::DemoSecondary,tr(L"再戦取消"),"rematch_cancel");
+        if(s.recovered&&next_open(s.rematch))add(Hit::DemoAbort,tr(L"復旧を終了"),"recovery_dismiss");
+        else if(s.rearm&&next_open(s.rematch))add(Hit::DemoAbort,tr(L"次の相手"),"next");
+        if(s.continuous&&s.state==L"complete")add(Hit::DemoExtra,s.auto_search?tr(L"自動検索を停止"):tr(L"自動検索を有効化"),s.auto_search?"auto_off":"auto_on");
     }else if(s.state==L"rearming"||s.state==L"restart_required"){
         if((s.reason==L"desync_reported"||s.reason==L"game_interrupted")&&s.rematch==L"restart"){
-            if(!s.recovered)add(Hit::DemoPrimary,L"再起動して再戦","restart_retry");
-            add(Hit::DemoSecondary,L"再戦取消","rematch_cancel");
+            if(!s.recovered)add(Hit::DemoPrimary,tr(L"再起動して再戦"),"restart_retry");
+            add(Hit::DemoSecondary,tr(L"再戦取消"),"rematch_cancel");
         }
-        if(s.state==L"rearming"&&s.auto_search)add(Hit::DemoExtra,L"自動検索停止","auto_off");
-    }else if(s.state==L"waiting_rematch")add(Hit::DemoAbort,L"再戦取消","rematch_cancel");
-    else if(s.rearm)add(Hit::DemoPrimary,L"次の相手を検索","next");
+        if(s.state==L"rearming"&&s.auto_search)add(Hit::DemoExtra,tr(L"自動検索停止"),"auto_off");
+    }else if(s.state==L"waiting_rematch")add(Hit::DemoAbort,tr(L"再戦取消"),"rematch_cancel");
+    else if(s.rearm)add(Hit::DemoPrimary,tr(L"次の相手を検索"),"next");
     return out;
 }
 inline Screen active_match_screen(const MatchUi& s,Screen requested){
@@ -114,7 +115,11 @@ inline Rect rect_for(Hit h,Screen s){
         }
         case Hit::DemoAbort:case Hit::DashPrev:return {14,254,156,286};
         case Hit::DemoExtra:case Hit::DashNext:return {164,254,306,286};
-        case Hit::Back:return (s==Screen::Ranked||s==Screen::Free)?Rect{164,302,306,338}:Rect{14,302,306,338};
+        case Hit::LanguageOpen:return {14,302,156,338};
+        case Hit::LanguageJa:return {14,88,306,124};
+        case Hit::LanguageEn:return {14,132,306,168};
+        case Hit::LanguageZh:return {14,176,306,212};
+        case Hit::Back:return (s==Screen::Ranked||s==Screen::Free||s==Screen::Config)?Rect{164,302,306,338}:Rect{14,302,306,338};
         case Hit::Original:return {14,302,306,338};
         default:return {0,0,0,0};
     }

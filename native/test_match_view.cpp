@@ -108,5 +108,27 @@ int main(){
     assert(edges.feed(4)==4);assert(edges.feed(4)==0);assert(edges.feed(0)==0);
     assert(edges.feed(3)==0);assert(edges.feed(2)==0);assert(edges.feed(0)==0);assert(edges.feed(2)==2);
     edges.reset();assert(edges.feed(2)==0);
+    // All localized labels are presentation-only; commands and hit targets stay stable.
+    Panel lang;lang.activate(Hit::Config);lang.edit.delay=4;
+    assert(lang.hit(20,320)==Hit::LanguageOpen);
+    lang.activate(Hit::LanguageOpen);assert(lang.screen==Screen::Language);
+    assert(control_at({Hit::LanguageJa,Hit::LanguageEn,Hit::LanguageZh},Screen::Language,20,145)==Hit::LanguageEn);
+    lang.activate(Hit::Back);assert(lang.screen==Screen::Config&&lang.edit.delay==4);
+    assert(parse_ui_language("en\n")==UiLanguage::English);
+    assert(parse_ui_language("zh-CN\n")==UiLanguage::Chinese);
+    assert(parse_ui_language("bad")==UiLanguage::Japanese);
+    const auto ja=match_buttons(s,Screen::Ranked);
+    for(auto locale:{UiLanguage::English,UiLanguage::Chinese}){
+        ui_language=locale;
+        auto translated=match_buttons(s,Screen::Ranked);
+        assert(translated.size()==ja.size());
+        for(size_t n=0;n<ja.size();++n){
+            assert(ja[n].hit==translated[n].hit&&strcmp(ja[n].command,translated[n].command)==0);
+            assert(std::wstring(ja[n].label)!=translated[n].label);
+        }
+        for(auto& row:ui_catalog) assert(std::wstring(tr(row.ja))== (locale==UiLanguage::English?row.en:row.zh));
+    }
+    ui_language=UiLanguage::Japanese;
+    assert(std::wstring(tr(L"戻る"))==L"戻る");
     std::cout<<"Match view / input assertions passed\n";
 }

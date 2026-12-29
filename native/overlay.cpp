@@ -95,7 +95,41 @@ void menu_note(bool force=false){
     const auto input_state=std::string("source=stock_selected_keymap\nvalid_frames=")+std::to_string(input_valid_frames)+"\ninvalid_frames="+std::to_string(input_invalid_frames)+"\nacquisitions="+std::to_string(menu_acquires)+"\nunavailable_frames="+std::to_string(unavailable_frames)+"\nunfocused_frames="+std::to_string(unfocused_frames)+"\nheld_frames="+std::to_string(held_frames)+"\n";
     note(L"menu-acquisition-status.txt",input_state.c_str());
 }
+bool language_save_error=false;
+std::wstring language_directory(){
+    wchar_t path[32768]{};
+    const auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",path,32768);
+    if(!n||n>=32768)return {};
+    return std::wstring(path)+L"\\SokuMatch";
+}
+void load_language(){
+    ui_language=UiLanguage::Japanese;
+    auto dir=language_directory();if(dir.empty())return;
+    auto path=dir+L"\\overlay-language.txt";
+    HANDLE h=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(h==INVALID_HANDLE_VALUE)return;
+    char value[16]{};DWORD n=0;
+    bool ok=ReadFile(h,value,sizeof(value),&n,nullptr)&&n<sizeof(value);
+    CloseHandle(h);
+    if(ok)ui_language=parse_ui_language(std::string_view(value,n));
+}
+bool save_language(UiLanguage lang){
+    auto dir=language_directory();if(dir.empty())return false;
+    if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return false;
+    auto path=dir+L"\\overlay-language.txt";
+    auto tmp=path+L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+    HANDLE h=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(h==INVALID_HANDLE_VALUE)return false;
+    auto value=ui_language_code(lang);auto size=static_cast<DWORD>(std::strlen(value));DWORD n=0;
+    bool ok=WriteFile(h,value,size,&n,nullptr)&&n==size&&FlushFileBuffers(h);
+    CloseHandle(h);
+    if(ok)ok=MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(!ok)DeleteFileW(tmp.c_str());
+    if(ok)ui_language=lang;
+    return ok;
+}
 void load_prefs(){
+    load_language();
     auto p=folder+L"\\sokurank\\giuroll.ini";
     auto read=[&](const wchar_t* k,int d){return static_cast<int>(GetPrivateProfileIntW(L"Netplay",k,d,p.c_str()));};
     auto flag=[&](const wchar_t* k){wchar_t v[12]{};GetPrivateProfileStringW(L"Netplay",k,L"yes",v,12,p.c_str());return _wcsicmp(v,L"yes")==0;};
@@ -127,8 +161,16 @@ void fill(HDC dc,int l,int t,int r,int b,COLORREF c){
 void label(HDC dc,int l,int t,int r,int b,const wchar_t* text,COLORREF c=RGB(239,231,211),UINT align=DT_LEFT){
     RECT rc{l,t,r,b},shadow{l+1,t+1,r+1,b+1};
     const auto flags=align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS;
+    HFONT fitted=nullptr;HGDIOBJ prior=nullptr;
+    SIZE extent{};LOGFONTW lf{};
+    if(ui_language!=UiLanguage::Japanese&&GetTextExtentPoint32W(dc,text,static_cast<int>(wcslen(text)),&extent)&&extent.cx>r-l&&
+        GetObjectW(GetCurrentObject(dc,OBJ_FONT),sizeof(lf),&lf)&&lf.lfHeight< -10){
+        lf.lfHeight=-(std::max)(10,static_cast<int>(-lf.lfHeight*(r-l)/extent.cx));
+        fitted=CreateFontIndirectW(&lf);if(fitted)prior=SelectObject(dc,fitted);
+    }
     SetTextColor(dc,RGB(10,14,17));DrawTextW(dc,text,-1,&shadow,flags);
     SetTextColor(dc,c);DrawTextW(dc,text,-1,&rc,flags);
+    if(prior)SelectObject(dc,prior);if(fitted)DeleteObject(fitted);
 }
 void button(HDC dc,int y,const wchar_t* title){
     fill(dc,14,y+2,306,y+36,RGB(49,53,54));
@@ -298,11 +340,12 @@ void integration_action(Hit hit){
     }
 }
 const StatusSnapshot& dashboard_snapshot(){
-    static StatusSnapshot d;static ULONGLONG last=0;
+    static StatusSnapshot d;static ULONGLONG last=0;static UiLanguage previous=UiLanguage::Japanese;
     auto now=GetTickCount64();
-    if(!last||now-last>=250){
-        last=now;StatusSnapshot next;
-        if(read_snapshot(folder+L"\\sokurank\\dashboard-status.ini",L"Dashboard",next))d=std::move(next);
+    if(previous!=ui_language||!last||now-last>=250){
+        previous=ui_language;last=now;StatusSnapshot next;
+        const auto file=ui_language==UiLanguage::English?L"dashboard-status.en.ini":ui_language==UiLanguage::Chinese?L"dashboard-status.zh-CN.ini":L"dashboard-status.ini";
+        if(read_snapshot(folder+L"\\sokurank\\"+file,L"Dashboard",next))d=std::move(next);
         else d.clear();
     }
     return d;
@@ -312,12 +355,12 @@ struct PairRow { std::wstring title,detail; };
 const wchar_t* stat_modes[]={L"自分 総合",L"相性 総合",L"自分 ランク",L"相性 ランク",L"自分 フリー",L"相性 フリー"};
 std::wstring stat_total;
 std::wstring score_text(long long w,long long l){
-    if(!w&&!l)return L"0戦  0勝 0敗  --";
+    if(!w&&!l)return tr(L"0戦  0勝 0敗  --");
     auto pct=(1000*w+(w+l)/2)/(w+l);
-    return std::to_wstring(w+l)+L"戦 "+std::to_wstring(w)+L"勝 "+std::to_wstring(l)+L"敗 "+std::to_wstring(pct/10)+L"."+std::to_wstring(pct%10)+L"%";
+    return std::to_wstring(w+l)+tr(L"戦 ")+std::to_wstring(w)+tr(L"勝 ")+std::to_wstring(l)+tr(L"敗 ")+std::to_wstring(pct/10)+L"."+std::to_wstring(pct%10)+L"%";
 }
 void calculate_stats(const std::string& data,int mode,std::vector<PairRow>& rows){
-    const wchar_t* chars[]={L"霊夢",L"魔理沙",L"咲夜",L"アリス",L"パチュリー",L"妖夢",L"レミリア",L"幽々子",L"紫",L"萃香",L"鈴仙",L"文",L"小町",L"衣玖",L"天子",L"早苗",L"チルノ",L"美鈴",L"空",L"諏訪子"};
+    const wchar_t* chars[]={tr(L"霊夢"),tr(L"魔理沙"),tr(L"咲夜"),tr(L"アリス"),tr(L"パチュリー"),tr(L"妖夢"),tr(L"レミリア"),tr(L"幽々子"),tr(L"紫"),tr(L"萃香"),tr(L"鈴仙"),tr(L"文"),tr(L"小町"),tr(L"衣玖"),tr(L"天子"),tr(L"早苗"),tr(L"チルノ"),tr(L"美鈴"),tr(L"空"),tr(L"諏訪子")};
     std::istringstream in(data);
     long long wins[20]{},losses[20]{},tw=0,tl=0;
     int a,b,rw,rl,fw,fl;
@@ -336,11 +379,11 @@ void calculate_stats(const std::string& data,int mode,std::vector<PairRow>& rows
 }
 const std::vector<PairRow>& pair_rows(){
     static std::vector<PairRow> rows;
-    static int mode=-1;
+    static int mode=-1; static UiLanguage last_lang=UiLanguage::Japanese;
     static ULONGLONG last=0;
     auto now=GetTickCount64();
-    if(mode==pair_mode && last && now-last<500)return rows;
-    last=now;mode=pair_mode;rows.clear();stat_total=L"集計待ち";
+    if(last_lang==ui_language && mode==pair_mode && last && now-last<500)return rows;
+    last=now;last_lang=ui_language;mode=pair_mode;rows.clear();stat_total=tr(L"集計待ち");
     auto path=folder+L"\\sokurank\\matchups42.txt";
     HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f==INVALID_HANDLE_VALUE)return rows;
@@ -409,7 +452,7 @@ std::vector<Hit> controls(){
         case Screen::Config:{
             std::vector<Hit> c{H::DelayUp,H::RollbackUp,H::TargetUp,H::Auto};
             if(ping_policy_editable())c.push_back(H::AvoidRepeat);
-            c.insert(c.end(),{H::Save,H::OnlineSettings,H::Back});return c;
+            c.insert(c.end(),{H::Save,H::OnlineSettings,H::LanguageOpen,H::Back});return c;
         }
         case Screen::Online:{
             std::vector<Hit> out{H::SystemSettings,H::Diagnostics};
@@ -418,6 +461,7 @@ std::vector<Hit> controls(){
             if(route_editable()){out.push_back(H::RouteRelay);out.push_back(H::RouteDirect);}
             out.push_back(H::Back);return out;
         }
+        case Screen::Language:return {H::LanguageJa,H::LanguageEn,H::LanguageZh,H::Back};
         case Screen::Diagnostics:return {H::DiagnosticSave,H::Back};
         case Screen::Friend:{
             std::vector<Hit> out{H::FriendDigit0,H::FriendDigit1,H::FriendDigit2,H::FriendDigit3,H::FriendDigit4,H::FriendDigit5,H::FriendDigit6,H::FriendDigit7,H::FriendRandom};
@@ -465,6 +509,14 @@ void activate_control(Hit hit){
         if(hit==Hit::FriendSearch){if(friend_available()&&send_integration("start_friend",friend_digits))panel.screen=Screen::Free;return;}
         int n=static_cast<int>(hit)-static_cast<int>(Hit::FriendDigit0);
         if(n>=0&&n<8)friend_digits[n]=static_cast<wchar_t>(L'0'+(friend_digits[n]-L'0'+1)%10);
+        return;
+    }
+    if(hit==Hit::LanguageOpen){language_save_error=false;panel.activate(hit);return;}
+    if(panel.screen==Screen::Language&&hit!=Hit::Back){
+        if(hit==Hit::LanguageJa||hit==Hit::LanguageEn||hit==Hit::LanguageZh){
+            auto lang=hit==Hit::LanguageJa?UiLanguage::Japanese:hit==Hit::LanguageEn?UiLanguage::English:UiLanguage::Chinese;
+            language_save_error=!save_language(lang);
+        }
         return;
     }
     if(hit==Hit::AvoidRepeat){
@@ -518,61 +570,61 @@ void paint_match_button(HDC dc,const MatchButton& b){
 }
 std::wstring match_status(){
     auto& i=integration;
-    if(!integration_read_ok)return L"通信情報を再読込中…";
-    if(i.message==L"maintenance")return L"メンテナンス中・新規対戦停止";
-    if(i.message==L"version_mismatch")return L"バージョン不一致・再起動して更新";
-    if(i.auth_state==L"retry_available")return L"認証失敗：通信設定から再試行";
-    if(i.auth_state==L"authenticating")return L"オンライン認証中";
-    if(i.state==L"maintenance")return L"設定・再起動の確認中";
-    if(i.coordinator==L"unavailable")return L"サーバー接続失敗・再起動";
-    if(i.coordinator==L"connecting")return L"サーバーに接続中";
-    if(i.coordinator==L"reconnecting")return L"再接続中…";
-    if(i.state==L"checking_rematch")return L"対戦状態を確認中…";
-    if(!status_fresh())return L"通信状態を確認中・操作停止";
-    if(i.mode!= (panel.screen==Screen::Ranked?L"ranked":L"free")&&i.mode!=L"none"&&i.state!=L"idle"&&i.used)return L"別の対戦モードが進行中";
+    if(!integration_read_ok)return tr(L"通信情報を再読込中…");
+    if(i.message==L"maintenance")return tr(L"メンテナンス中・新規対戦停止");
+    if(i.message==L"version_mismatch")return tr(L"バージョン不一致・再起動して更新");
+    if(i.auth_state==L"retry_available")return tr(L"認証失敗：通信設定から再試行");
+    if(i.auth_state==L"authenticating")return tr(L"オンライン認証中");
+    if(i.state==L"maintenance")return tr(L"設定・再起動の確認中");
+    if(i.coordinator==L"unavailable")return tr(L"サーバー接続失敗・再起動");
+    if(i.coordinator==L"connecting")return tr(L"サーバーに接続中");
+    if(i.coordinator==L"reconnecting")return tr(L"再接続中…");
+    if(i.state==L"checking_rematch")return tr(L"対戦状態を確認中…");
+    if(!status_fresh())return tr(L"通信状態を確認中・操作停止");
+    if(i.mode!= (panel.screen==Screen::Ranked?L"ranked":L"free")&&i.mode!=L"none"&&i.state!=L"idle"&&i.used)return tr(L"別の対戦モードが進行中");
     if(i.notice==L"action_rejected"&&(i.state==L"idle"||i.state==L"waiting"||i.state==L"approval"||i.state==L"probing"))return diagnostic_issue(i.notice);
-    if(i.state==L"idle")return L"対戦相手を検索できます";
-    if(i.state==L"waiting")return L"対戦相手を検索中…";
-    if(i.state==L"probing"&&i.message==L"relay_reconnecting")return L"リレー接続を確認中…";
-    if(i.state==L"probing"&&i.message==L"probe_retry")return L"通信品質を再測定中…";
-    if(i.state==L"probing")return L"通信品質を測定中…";
-    if(i.state==L"approval"&&i.ping_policy==L"over")return L"許容Ping超過・辞退してください";
-    if(i.state==L"approval"&&(i.ping_policy==L"unmeasured"||i.ping_policy==L"invalid"))return L"Ping未確認／設定異常・承認不可";
-    if(i.state==L"approval")return L"推奨 D"+i.rec_delay+L"F / RB"+i.rec_rollback+L"F";
-    if(i.state==L"waiting_peer")return L"相手の承認を待機中";
-    if(i.state==L"ready"&&i.message==L"relay_reconnecting")return L"リレー復帰待ち・接続保留";
-    if(i.state==L"ready")return L"承認済み・接続準備中";
-    if(i.state==L"host_auto_wait")return L"ホスト待受を確認中";
-    if(i.state==L"host_confirm")return L"ランチャーで待受確認";
-    if(i.state==L"dispatching")return L"ゲームに接続指示中";
-    if((i.state==L"connected"||i.state==L"dispatched")&&i.message==L"observation_gap")return L"結果未検知・ネット対戦メニューへ戻る";
-    if(i.state==L"dispatched"&&i.message==L"awaiting_peer_candidate")return L"結果送信済み・相手の報告待ち";
+    if(i.state==L"idle")return tr(L"対戦相手を検索できます");
+    if(i.state==L"waiting")return tr(L"対戦相手を検索中…");
+    if(i.state==L"probing"&&i.message==L"relay_reconnecting")return tr(L"リレー接続を確認中…");
+    if(i.state==L"probing"&&i.message==L"probe_retry")return tr(L"通信品質を再測定中…");
+    if(i.state==L"probing")return tr(L"通信品質を測定中…");
+    if(i.state==L"approval"&&i.ping_policy==L"over")return tr(L"許容Ping超過・辞退してください");
+    if(i.state==L"approval"&&(i.ping_policy==L"unmeasured"||i.ping_policy==L"invalid"))return tr(L"Ping未確認／設定異常・承認不可");
+    if(i.state==L"approval")return tr(L"推奨 D")+i.rec_delay+L"F / RB"+i.rec_rollback+L"F";
+    if(i.state==L"waiting_peer")return tr(L"相手の承認を待機中");
+    if(i.state==L"ready"&&i.message==L"relay_reconnecting")return tr(L"リレー復帰待ち・接続保留");
+    if(i.state==L"ready")return tr(L"承認済み・接続準備中");
+    if(i.state==L"host_auto_wait")return tr(L"ホスト待受を確認中");
+    if(i.state==L"host_confirm")return tr(L"ランチャーで待受確認");
+    if(i.state==L"dispatching")return tr(L"ゲームに接続指示中");
+    if((i.state==L"connected"||i.state==L"dispatched")&&i.message==L"observation_gap")return tr(L"結果未検知・ネット対戦メニューへ戻る");
+    if(i.state==L"dispatched"&&i.message==L"awaiting_peer_candidate")return tr(L"結果送信済み・相手の報告待ち");
     if(i.state==L"connected"){
-        if(i.message==L"awaiting_native_return")return L"対戦終了後、ネット対戦メニューへ戻ってください";
-        if(i.message==L"reviewing_result")return L"結果確認中  "+i.result_review_remaining+L"秒";
-        if(i.message==L"awaiting_result_confirmation")return L"双方の最終確認待ち";
-        if(i.message==L"checking_desync_before_result")return L"同期ズレを確認中";
-        if(i.message==L"awaiting_peer_candidate")return L"相手の勝敗報告を待機中";
-        return L"対戦開始を確認";
+        if(i.message==L"awaiting_native_return")return tr(L"対戦終了後、ネット対戦メニューへ戻ってください");
+        if(i.message==L"reviewing_result")return tr(L"結果確認中  ")+i.result_review_remaining+tr(L"秒");
+        if(i.message==L"awaiting_result_confirmation")return tr(L"双方の最終確認待ち");
+        if(i.message==L"checking_desync_before_result")return tr(L"同期ズレを確認中");
+        if(i.message==L"awaiting_peer_candidate")return tr(L"相手の勝敗報告を待機中");
+        return tr(L"対戦開始を確認");
     }
-    if(i.state==L"dispatched")return L"接続指示済み・対戦開始待ち";
-    if(i.state==L"disputed"&&i.terminal_reason==L"result_confirmation_timeout")return L"結果確認期限切れ・変動なし";
-    if(i.recovered&&i.state==L"disputed")return L"前回対戦の復旧・結果保留";
-    if((i.state==L"disputed"||i.state==L"cancelled")&&i.terminal_reason==L"server_restart")return L"サーバー再起動・レート変動なし";
-    if(i.state==L"disputed"&&i.terminal_reason==L"game_interrupted")return L"対戦中断・レート変動なし";
-    if(i.state==L"disputed")return i.terminal_reason==L"desync_reported"?L"同期ズレ・レート変動なし":L"対戦結果は要確認";
-    if(i.state==L"rearming")return L"ネットワーク画面へ戻る";
-    if(i.state==L"restart_required")return L"再起動が必要・再戦または設定へ";
-    if(i.state==L"checking_rematch")return i.message==L"connecting_coordinator"?L"LANサーバーに接続中":L"再戦予約を確認中";
-    if(i.state==L"waiting_rematch")return L"相手の復帰を待機中";
-    if(i.message==L"connection_failed_retry_relay")return L"接続失敗・次回リレーで検索";
-    if(i.message==L"connection_failed_retry")return L"接続失敗・再検索できます";
-    if(i.state==L"cancelled")return L"対戦中止";
-    if(i.state==L"expired")return L"対戦期限切れ";
+    if(i.state==L"dispatched")return tr(L"接続指示済み・対戦開始待ち");
+    if(i.state==L"disputed"&&i.terminal_reason==L"result_confirmation_timeout")return tr(L"結果確認期限切れ・変動なし");
+    if(i.recovered&&i.state==L"disputed")return tr(L"前回対戦の復旧・結果保留");
+    if((i.state==L"disputed"||i.state==L"cancelled")&&i.terminal_reason==L"server_restart")return tr(L"サーバー再起動・レート変動なし");
+    if(i.state==L"disputed"&&i.terminal_reason==L"game_interrupted")return tr(L"対戦中断・レート変動なし");
+    if(i.state==L"disputed")return i.terminal_reason==L"desync_reported"?tr(L"同期ズレ・レート変動なし"):tr(L"対戦結果は要確認");
+    if(i.state==L"rearming")return tr(L"ネットワーク画面へ戻る");
+    if(i.state==L"restart_required")return tr(L"再起動が必要・再戦または設定へ");
+    if(i.state==L"checking_rematch")return i.message==L"connecting_coordinator"?tr(L"LANサーバーに接続中"):tr(L"再戦予約を確認中");
+    if(i.state==L"waiting_rematch")return tr(L"相手の復帰を待機中");
+    if(i.message==L"connection_failed_retry_relay")return tr(L"接続失敗・次回リレーで検索");
+    if(i.message==L"connection_failed_retry")return tr(L"接続失敗・再検索できます");
+    if(i.state==L"cancelled")return tr(L"対戦中止");
+    if(i.state==L"expired")return tr(L"対戦期限切れ");
     if(i.state==L"failed"&&*diagnostic_issue(i.message))return diagnostic_issue(i.message);
-    if(i.state==L"failed")return i.message==L"coordinator_unavailable"?L"サーバー接続失敗・再起動":L"接続処理に失敗";
-    if(i.state==L"complete"){if(i.auto_search&&(i.rematch==L"available"||i.rematch==L"unavailable"))return L"自動再検索まで "+i.auto_remaining+L"秒";return L"対戦結果を確認";}
-    return L"状態を確認中";
+    if(i.state==L"failed")return i.message==L"coordinator_unavailable"?tr(L"サーバー接続失敗・再起動"):tr(L"接続処理に失敗");
+    if(i.state==L"complete"){if(i.auto_search&&(i.rematch==L"available"||i.rematch==L"unavailable"))return tr(L"自動再検索まで ")+i.auto_remaining+tr(L"秒");return tr(L"対戦結果を確認");}
+    return tr(L"状態を確認中");
 }
 void draw_panel(HDC dc){
     const auto pale=RGB(192,189,174);
@@ -582,7 +634,7 @@ void draw_panel(HDC dc){
     fill(dc,4,4,316,6,RGB(156,130,85));fill(dc,4,6,6,Panel::height-6,RGB(103,89,66));
     fill(dc,314,6,316,Panel::height-6,RGB(103,89,66));fill(dc,4,Panel::height-6,316,Panel::height-4,RGB(156,130,85));
     fill(dc,14,40,306,41,RGB(156,130,85));
-    label(dc,18,8,210,37,L"ネット対戦",RGB(246,222,169));
+    label(dc,18,8,210,37,tr(L"ネット対戦"),RGB(246,222,169));
     label(dc,210,6,302,25,L"SokuMatch",RGB(192,189,174),DT_RIGHT);
     // Both native entry paths use the version generated from the packaged Python version.
     LOGFONTW small_font{};
@@ -598,67 +650,85 @@ void draw_panel(HDC dc){
     if(version_font)DeleteObject(version_font);
     if(panel.screen==Screen::Main){
         if(integration.enabled){
-            auto ranked=L"ランクマッチ  待機 "+queue_count(integration.queue_ranked);
-            auto free=L"フリーマッチ  待機 "+queue_count(integration.queue_free);
+            auto ranked=tr(L"ランクマッチ  待機 ")+queue_count(integration.queue_ranked);
+            auto free=tr(L"フリーマッチ  待機 ")+queue_count(integration.queue_free);
             button(dc,48,ranked.c_str());button(dc,90,free.c_str());
-        }else{button(dc,48,L"ランクマッチ");button(dc,90,L"フリーマッチ");}
-        button(dc,132,L"ランキング");
-        button(dc,174,L"対戦履歴");button(dc,216,L"通信設定");
-        button(dc,258,L"キャラクター別戦績");
-        button(dc,300,L"通常のネット対戦");
+        }else{button(dc,48,tr(L"ランクマッチ"));button(dc,90,tr(L"フリーマッチ"));}
+        button(dc,132,tr(L"ランキング"));
+        button(dc,174,tr(L"対戦履歴"));button(dc,216,tr(L"通信設定"));
+        button(dc,258,tr(L"キャラクター別戦績"));
+        button(dc,300,tr(L"通常のネット対戦"));
     } else if(panel.screen==Screen::Friend){
-        label(dc,14,48,306,76,L"フレンド対戦",RGB(223,195,137));
-        label(dc,14,76,306,103,L"同じ8桁を相手と入力",pale);
+        label(dc,14,48,306,76,tr(L"フレンド対戦"),RGB(223,195,137));
+        label(dc,14,76,306,103,tr(L"同じ8桁を相手と入力"),pale);
         for(int n=0;n<8;n++){
             auto h=static_cast<Hit>(static_cast<int>(Hit::FriendDigit0)+n);auto r=rect_for(h,panel.screen);
             fill(dc,r.l,r.t,r.r,r.b,RGB(49,53,54));std::wstring digit(1,friend_digits[n]);label(dc,r.l,r.t,r.r,r.b,digit.c_str(),pale,DT_CENTER);
         }
-        paint_match_button(dc,{Hit::FriendRandom,L"番号を生成",""});
-        label(dc,14,212,306,246,L"A: 数字変更 / 数字キー・テンキー入力",pale);
-        if(friend_available()&&friend_digits!=L"00000000")paint_match_button(dc,{Hit::FriendSearch,L"この番号で検索",""});
-        else label(dc,14,254,306,286,L"番号または接続状態を確認",pale);
-        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");
+        paint_match_button(dc,{Hit::FriendRandom,tr(L"番号を生成"),""});
+        label(dc,14,212,306,246,tr(L"A: 数字変更 / 数字キー・テンキー入力"),pale);
+        if(friend_available()&&friend_digits!=L"00000000")paint_match_button(dc,{Hit::FriendSearch,tr(L"この番号で検索"),""});
+        else label(dc,14,254,306,286,tr(L"番号または接続状態を確認"),pale);
+        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));
     } else if(panel.screen==Screen::Config){
         const auto& s=panel.edit;
-        step(dc,48,L"ディレイ (F)",s.delay);
-        step(dc,88,L"最大ロールバック (F)",s.rollback);
-        step(dc,128,L"自動調整目標 (F)",s.target);
-        button(dc,174,s.auto_delay?L"自動ディレイ ON":L"自動ディレイ OFF");
-        button(dc,212,integration.avoid_repeat==L"1"?L"連続マッチング拒否 ON":integration.avoid_repeat==L"0"?L"連続マッチング拒否 OFF":L"連続マッチング拒否（未接続）");
-        fill(dc,14,254,156,286,RGB(62,78,61));label(dc,18,254,152,286,L"保存",RGB(255,255,255),DT_CENTER);
-        fill(dc,164,254,306,286,RGB(49,53,54));label(dc,168,254,302,286,L"認証・経路",pale,DT_CENTER);
-        if(panel.saved_notice)label(dc,14,286,306,302,live_applied?L"即時反映・保存要求済み":L"保存要求済み・次回起動で反映",RGB(118,228,176));
-        else if(panel.save_error)label(dc,14,286,306,302,L"保存できませんでした",RGB(255,135,135));
-        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");
+        step(dc,48,tr(L"ディレイ (F)"),s.delay);
+        step(dc,88,tr(L"最大ロールバック (F)"),s.rollback);
+        step(dc,128,tr(L"自動調整目標 (F)"),s.target);
+        button(dc,174,s.auto_delay?tr(L"自動ディレイ ON"):tr(L"自動ディレイ OFF"));
+        button(dc,212,integration.avoid_repeat==L"1"?tr(L"連続マッチング拒否 ON"):integration.avoid_repeat==L"0"?tr(L"連続マッチング拒否 OFF"):tr(L"連続マッチング拒否（未接続）"));
+        fill(dc,14,254,156,286,RGB(62,78,61));label(dc,18,254,152,286,tr(L"保存"),RGB(255,255,255),DT_CENTER);
+        fill(dc,164,254,306,286,RGB(49,53,54));label(dc,168,254,302,286,tr(L"認証・経路"),pale,DT_CENTER);
+        if(panel.saved_notice)label(dc,14,286,306,302,live_applied?tr(L"即時反映・保存要求済み"):tr(L"保存要求済み・次回起動で反映"),RGB(118,228,176));
+        else if(panel.save_error)label(dc,14,286,306,302,tr(L"保存できませんでした"),RGB(255,135,135));
+        fill(dc,14,302,156,338,RGB(49,53,54));label(dc,18,302,152,338,tr(L"表示言語"),pale,DT_CENTER);
+        fill(dc,164,302,306,338,RGB(49,53,54));label(dc,168,302,302,338,tr(L"戻る"),pale,DT_CENTER);
+    } else if(panel.screen==Screen::Language){
+        label(dc,14,48,306,76,tr(L"言語を選択"),RGB(223,195,137));
+        const UiLanguage langs[]={UiLanguage::Japanese,UiLanguage::English,UiLanguage::Chinese};
+        const Hit hits[]={Hit::LanguageJa,Hit::LanguageEn,Hit::LanguageZh};
+        for(int n=0;n<3;n++){
+            auto r=rect_for(hits[n],panel.screen);
+            fill(dc,r.l,r.t,r.r,r.b,langs[n]==ui_language?RGB(62,78,61):RGB(49,53,54));
+            // Select a language-specific font so all three choices remain legible.
+            HFONT f=CreateFontW(-15,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,langs[n]==UiLanguage::Chinese?L"Microsoft YaHei":langs[n]==UiLanguage::Japanese?L"Meiryo":L"Segoe UI");
+            auto prev=f?SelectObject(dc,f):nullptr;
+            label(dc,r.l+8,r.t,r.r-8,r.b,ui_language_name(langs[n]),pale,DT_CENTER);
+            if(prev)SelectObject(dc,prev);if(f)DeleteObject(f);
+        }
+        label(dc,14,226,306,250,tr(L"現在の言語"),pale);
+        label(dc,14,250,306,274,ui_language_name(ui_language),pale);
+        if(language_save_error)label(dc,14,274,306,300,tr(L"保存できません。再試行してください"),RGB(255,135,135));
+        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));
     } else if(panel.screen==Screen::Online){
-        label(dc,14,48,306,76,L"認証・接続経路",RGB(223,195,137));
-        auto profile=L"公開名: "+integration.auth_profile;
+        label(dc,14,48,306,76,tr(L"認証・接続経路"),RGB(223,195,137));
+        auto profile=tr(L"公開名: ")+integration.auth_profile;
         label(dc,14,76,306,100,profile.c_str(),pale);
         const auto& a=integration.auth_state;
-        auto status=integration.message==L"version_mismatch"?L"バージョン不一致・更新が必要":!integration.enabled?L"オフライン（デモ）":a==L"retry_available"?L"認証失敗・再試行できます":a==L"authenticating"?L"認証中":a==L"reconnecting"?L"サーバー再接続中":a==L"authenticated"&&status_fresh()?L"認証済み":a==L"restart_required"?L"通信復旧には再起動が必要":L"通信確認中／未認証";
+        auto status=integration.message==L"version_mismatch"?tr(L"バージョン不一致・更新が必要"):!integration.enabled?tr(L"オフライン（デモ）"):a==L"retry_available"?tr(L"認証失敗・再試行できます"):a==L"authenticating"?tr(L"認証中"):a==L"reconnecting"?tr(L"サーバー再接続中"):a==L"authenticated"&&status_fresh()?tr(L"認証済み"):a==L"restart_required"?tr(L"通信復旧には再起動が必要"):tr(L"通信確認中／未認証");
         label(dc,14,100,306,126,status,pale);
-        label(dc,14,126,306,150,integration.force_relay==L"1"?L"設定: リレー強制":integration.force_relay==L"0"?L"設定: P2P許可・リレー切替":L"経路設定なし",pale);
-        fill(dc,14,150,156,174,RGB(49,53,54));label(dc,18,150,152,174,L"アカウント設定",pale,DT_CENTER);
-        fill(dc,164,150,306,174,RGB(49,53,54));label(dc,168,150,302,174,L"通信診断",pale,DT_CENTER);
-        if(a==L"retry_available"&&integration_read_ok)button(dc,174,L"認証を再試行");
+        label(dc,14,126,306,150,integration.force_relay==L"1"?tr(L"設定: リレー強制"):integration.force_relay==L"0"?tr(L"設定: P2P許可・リレー切替"):tr(L"経路設定なし"),pale);
+        fill(dc,14,150,156,174,RGB(49,53,54));label(dc,18,150,152,174,tr(L"アカウント設定"),pale,DT_CENTER);
+        fill(dc,164,150,306,174,RGB(49,53,54));label(dc,168,150,302,174,tr(L"通信診断"),pale,DT_CENTER);
+        if(a==L"retry_available"&&integration_read_ok)button(dc,174,tr(L"認証を再試行"));
         else if(ping_policy_editable()){
-            auto limit=integration.ping_policy==L"invalid"?std::wstring(L"許容Ping: 設定修復"):integration.ping_limit==L"0"?std::wstring(L"許容Ping: 制限なし"):L"許容Ping: "+integration.ping_limit+L"ms";
+            auto limit=integration.ping_policy==L"invalid"?std::wstring(tr(L"許容Ping: 設定修復")):integration.ping_limit==L"0"?std::wstring(tr(L"許容Ping: 制限なし")):tr(L"許容Ping: ")+integration.ping_limit+L"ms";
             button(dc,174,limit.c_str()); 
         }
         if(route_editable()){
-            button(dc,212,L"リレー強制");
-            fill(dc,14,254,306,286,RGB(49,53,54));label(dc,25,254,295,286,L"P2P許可（相手にIP共有）");
+            button(dc,212,tr(L"リレー強制"));
+            fill(dc,14,254,306,286,RGB(49,53,54));label(dc,25,254,295,286,tr(L"P2P許可（相手にIP共有）"));
         }
-        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");
+        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));
     } else if(panel.screen==Screen::Diagnostics){
         auto& i=integration;
-        label(dc,14,48,306,76,L"通信・起動診断",RGB(223,195,137));
-        label(dc,14,76,306,100,!i.enabled?L"未接続（デモ）":!status_fresh()?L"通信情報未確認・数値非表示":L"サーバー接続済み",pale);
+        label(dc,14,48,306,76,tr(L"通信・起動診断"),RGB(223,195,137));
+        label(dc,14,76,306,100,!i.enabled?tr(L"未接続（デモ）"):!status_fresh()?tr(L"通信情報未確認・数値非表示"):tr(L"サーバー接続済み"),pale);
         if(status_fresh()){
-            auto route=std::wstring(L"経路: ")+diagnostic_route(i.route);
-            auto ping=L"測定 Ping(ms) "+diagnostic_metric(i.ping,60000)+L" / 損失% "+diagnostic_metric(i.loss,100);
-            auto live=L"稼働 RTT(ms) "+diagnostic_metric(i.live_rtt,60000)+L" / 損失% "+diagnostic_metric(i.live_loss,100);
-            auto retry=L"ジッター "+diagnostic_metric(i.jitter,60000)+L" / 復旧 "+diagnostic_metric(i.recovery_count,100000);
+            auto route=std::wstring(tr(L"経路: "))+diagnostic_route(i.route);
+            auto ping=tr(L"測定 Ping(ms) ")+diagnostic_metric(i.ping,60000)+tr(L" / 損失% ")+diagnostic_metric(i.loss,100);
+            auto live=tr(L"稼働 RTT(ms) ")+diagnostic_metric(i.live_rtt,60000)+tr(L" / 損失% ")+diagnostic_metric(i.live_loss,100);
+            auto retry=tr(L"ジッター ")+diagnostic_metric(i.jitter,60000)+tr(L" / 復旧 ")+diagnostic_metric(i.recovery_count,100000);
             label(dc,14,100,306,124,route.c_str(),pale);
             label(dc,14,124,306,148,ping.c_str(),pale);
             label(dc,14,148,306,172,live.c_str(),pale);
@@ -666,9 +736,9 @@ void draw_panel(HDC dc){
             auto issue=diagnostic_issue(i.terminal_reason);
             if(!*issue)issue=diagnostic_issue(i.message);
             if(!*issue)issue=diagnostic_issue(i.last_issue);
-            label(dc,14,196,306,220,*issue?issue:L"異常通知なし／未分類",pale);
+            label(dc,14,196,306,220,*issue?issue:tr(L"異常通知なし／未分類"),pale);
         }else{
-            auto state=std::wstring(L"サーバー: ")+diagnostic_coordinator(integration_read_ok?i.coordinator:L"");
+            auto state=std::wstring(tr(L"サーバー: "))+diagnostic_coordinator(integration_read_ok?i.coordinator:L"");
             label(dc,14,100,306,124,state.c_str(),pale);
         }
         static StatusSnapshot d;static ULONGLONG last_diag=0;
@@ -676,53 +746,53 @@ void draw_panel(HDC dc){
         auto now=GetTickCount64();
         if(!last_diag||now-last_diag>=250){last_diag=now;StatusSnapshot next;if(read_snapshot(dir+L"diagnostic-export-status.ini",L"Diagnostic",next))d=std::move(next);else d.clear();}
         auto state=d[L"status"];
-        label(dc,14,220,306,248,GetFileAttributesW((dir+L"diagnostic-export-request.txt").c_str())!=INVALID_FILE_ATTRIBUTES?L"保存処理中…":state==L"saved"?L"保存済み：セッションログ":state==L"failed"?L"保存失敗・再試行できます":L"IP・招待情報を含めず保存",pale);
-        fill(dc,14,254,306,286,RGB(49,53,54));label(dc,18,254,302,286,L"共有用診断を保存",pale,DT_CENTER);
-        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");
+        label(dc,14,220,306,248,GetFileAttributesW((dir+L"diagnostic-export-request.txt").c_str())!=INVALID_FILE_ATTRIBUTES?tr(L"保存処理中…"):state==L"saved"?tr(L"保存済み：セッションログ"):state==L"failed"?tr(L"保存失敗・再試行できます"):tr(L"IP・招待情報を含めず保存"),pale);
+        fill(dc,14,254,306,286,RGB(49,53,54));label(dc,18,254,302,286,tr(L"共有用診断を保存"),pale,DT_CENTER);
+        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));
     } else if(panel.screen==Screen::System){
-        label(dc,14,48,306,72,L"アカウント・画面設定",RGB(223,195,137));
+        label(dc,14,48,306,72,tr(L"アカウント・画面設定"),RGB(223,195,137));
         const auto mode=system_value(L"mode");const bool conflict=system_value(L"windowresizer")==L"1";
-        label(dc,14,72,306,88,conflict?L"既存WindowResizerを優先":mode==L"borderless"?L"画面: ボーダーレス":L"画面: 天則標準",pale);
+        label(dc,14,72,306,88,conflict?tr(L"既存WindowResizerを優先"):mode==L"borderless"?tr(L"画面: ボーダーレス"):tr(L"画面: 天則標準"),pale);
         if(maintenance_available()){
-            label(dc,14,88,306,120,L"Discord アカウント",pale);
-            if(integration.enabled)button(dc,128,L"ログアウト（デモへ）");
-            button(dc,174,L"保存済み設定で再起動");
-            button(dc,212,L"天則標準の画面");
-            if(!conflict){fill(dc,14,254,306,286,RGB(49,53,54));label(dc,25,254,295,286,L"ボーダーレス（即時）");}
+            label(dc,14,88,306,120,tr(L"Discord アカウント"),pale);
+            if(integration.enabled)button(dc,128,tr(L"ログアウト（デモへ）"));
+            button(dc,174,tr(L"保存済み設定で再起動"));
+            button(dc,212,tr(L"天則標準の画面"));
+            if(!conflict){fill(dc,14,254,306,286,RGB(49,53,54));label(dc,25,254,295,286,tr(L"ボーダーレス（即時）"));}
             auto state=system_value(L"state");
-            if(state==L"cancelled")label(dc,14,286,306,302,L"操作をキャンセルしました",pale);
-            else if(display_pending)label(dc,14,286,306,302,L"安全なウィンドウ状態を待機中",pale);
-            else if(display_note=="display_conflict"||display_note=="borderless_restore_failed")label(dc,14,286,306,302,L"画面変更を中止・既存MODを優先",pale);
-            else if(state==L"error"||state==L"blocked")label(dc,14,286,306,302,L"設定適用できませんでした",pale);
+            if(state==L"cancelled")label(dc,14,286,306,302,tr(L"操作をキャンセルしました"),pale);
+            else if(display_pending)label(dc,14,286,306,302,tr(L"安全なウィンドウ状態を待機中"),pale);
+            else if(display_note=="display_conflict"||display_note=="borderless_restore_failed")label(dc,14,286,306,302,tr(L"画面変更を中止・既存MODを優先"),pale);
+            else if(state==L"error"||state==L"blocked")label(dc,14,286,306,302,tr(L"設定適用できませんでした"),pale);
         }else{
             auto state=system_value(L"state");
-            label(dc,14,112,306,148,state==L"closing"?L"再起動を準備中…":state==L"dialog"?L"確認ダイアログを操作してください":L"対戦・検索終了後に操作できます",pale);
+            label(dc,14,112,306,148,state==L"closing"?tr(L"再起動を準備中…"):state==L"dialog"?tr(L"確認ダイアログを操作してください"):tr(L"対戦・検索終了後に操作できます"),pale);
         }
-        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");
+        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));
     } else if((panel.screen==Screen::Ranking||panel.screen==Screen::History||panel.screen==Screen::Characters)&&
         (integration.enabled||panel.screen==Screen::Characters)){
         const auto& d=dashboard_snapshot();
-        const auto title=panel.screen==Screen::Ranking?L"ランキング":panel.screen==Screen::History?L"対戦履歴":L"キャラクター別戦績";
+        const auto title=panel.screen==Screen::Ranking?tr(L"ランキング"):panel.screen==Screen::History?tr(L"対戦履歴"):tr(L"キャラクター別戦績");
         label(dc,14,44,306,64,title,RGB(223,195,137));
         auto summary=dash_get(d,L"summary");
         auto detail=dash_get(d,L"summary_detail");
         if(showing_pairs()&&!summary.empty()){
             pair_rows();
-            summary=pair_mode<2?L"総合戦績（ランク＋フリー）":pair_mode<4?L"ランク戦績（全キャラ）":L"フリー戦績（全キャラ）";
+            summary=pair_mode<2?tr(L"総合戦績（ランク＋フリー）"):pair_mode<4?tr(L"ランク戦績（全キャラ）"):tr(L"フリー戦績（全キャラ）");
             detail=stat_total;
         }
         label(dc,14,64,306,82,summary.c_str(),pale);
         label(dc,14,82,306,100,detail.c_str(),pale);
         if(panel.screen!=Screen::Ranking){
-            const wchar_t* f=panel.screen==Screen::History?(panel.filter==0?L"全対戦":panel.filter==1?L"ランク":L"フリー"):stat_modes[pair_mode];
+            const wchar_t* f=panel.screen==Screen::History?(panel.filter==0?tr(L"全対戦"):panel.filter==1?tr(L"ランク"):tr(L"フリー")):tr(stat_modes[pair_mode]);
             fill(dc,14,110,156,134,RGB(49,53,54));label(dc,18,110,152,134,f,pale,DT_CENTER);
         }
-        if(status_fresh()){fill(dc,164,110,306,134,RGB(49,53,54));label(dc,168,110,302,134,L"更新",pale,DT_CENTER);}
+        if(status_fresh()){fill(dc,164,110,306,134,RGB(49,53,54));label(dc,168,110,302,134,tr(L"更新"),pale,DT_CENTER);}
         auto prefix=dash_prefix(panel);
-        if(summary.empty())label(dc,14,150,306,180,L"戦績データ未取得",pale);
+        if(summary.empty())label(dc,14,150,306,180,tr(L"戦績データ未取得"),pale);
         else if(showing_pairs()){
             const auto& rows=pair_rows();
-            if(rows.empty())label(dc,14,150,306,180,L"確定した対戦はありません",pale);
+            if(rows.empty())label(dc,14,150,306,180,tr(L"確定した対戦はありません"),pale);
             for(int j=0;j<3;++j){
                 auto i=static_cast<size_t>(panel.page*3+j);if(i>=rows.size())break;
                 int y=136+j*39;fill(dc,14,y,306,y+38,RGB(40,45,49));
@@ -730,7 +800,7 @@ void draw_panel(HDC dc){
                 label(dc,18,y+19,302,y+38,rows[i].detail.c_str(),pale);
             }
         }
-        else if(!dash_count(d,panel))label(dc,14,150,306,180,L"対象データなし",pale);
+        else if(!dash_count(d,panel))label(dc,14,150,306,180,tr(L"対象データなし"),pale);
         else for(int j=0;j<dash_page_size;j++){
             auto key=prefix+std::to_wstring(panel.page*dash_page_size+j);
             auto value=dash_get(d,key),extra=dash_get(d,key+L"_detail");
@@ -740,121 +810,121 @@ void draw_panel(HDC dc){
                 label(dc,18,y+19,302,y+38,extra.c_str(),pale);
             }
         }
-        if(panel.page>0){fill(dc,14,254,156,286,RGB(49,53,54));label(dc,18,254,152,286,L"前へ",pale,DT_CENTER);}
-        if(panel.page+1<dashboard_pages()){fill(dc,164,254,306,286,RGB(49,53,54));label(dc,168,254,302,286,L"次へ",pale,DT_CENTER);}
-        auto page=L"ページ "+std::to_wstring(panel.page+1)+L" / "+std::to_wstring(dashboard_pages());
-        if(!summary.empty()&&(!dash_fresh(d,std::time(nullptr))||!status_fresh()||integration.dashboard_status==L"failed"))page+=L"  保存情報";
+        if(panel.page>0){fill(dc,14,254,156,286,RGB(49,53,54));label(dc,18,254,152,286,tr(L"前へ"),pale,DT_CENTER);}
+        if(panel.page+1<dashboard_pages()){fill(dc,164,254,306,286,RGB(49,53,54));label(dc,168,254,302,286,tr(L"次へ"),pale,DT_CENTER);}
+        auto page=tr(L"ページ ")+std::to_wstring(panel.page+1)+L" / "+std::to_wstring(dashboard_pages());
+        if(!summary.empty()&&(!dash_fresh(d,std::time(nullptr))||!status_fresh()||integration.dashboard_status==L"failed"))page+=tr(L"  保存情報");
         label(dc,14,286,306,302,page.c_str(),pale,DT_CENTER);
-        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");
+        fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));
     } else if(integration.enabled&&(panel.screen==Screen::Ranked||panel.screen==Screen::Free)){
         auto& i=integration;
         const auto pale=RGB(192,189,174);
-        auto title=panel.screen==Screen::Ranked?std::wstring(L"ランクマッチ"):i.friend_room.size()==8&&i.state!=L"idle"?L"フレンド対戦 "+i.friend_room:std::wstring(L"フリーマッチ");
+        auto title=panel.screen==Screen::Ranked?std::wstring(tr(L"ランクマッチ")):i.friend_room.size()==8&&i.state!=L"idle"?tr(L"フレンド対戦 ")+i.friend_room:std::wstring(tr(L"フリーマッチ"));
         label(dc,14,48,306,76,title.c_str(),RGB(223,195,137));
         const bool same=i.mode==(panel.screen==Screen::Ranked?L"ranked":L"free");
         if(same&&(i.state==L"complete"||i.state==L"rearming")&&i.result!=L"-"){
-            auto peer=L"相手: "+i.opponent;label(dc,14,76,306,100,peer.c_str(),pale);
-            auto result=(i.result==L"win"?std::wstring(L"勝利"):std::wstring(L"敗北"))+L"  "+i.score_own+L" - "+i.score_peer;
+            auto peer=tr(L"相手: ")+i.opponent;label(dc,14,76,306,100,peer.c_str(),pale);
+            auto result=(i.result==L"win"?std::wstring(tr(L"勝利")):std::wstring(tr(L"敗北")))+L"  "+i.score_own+L" - "+i.score_peer;
             label(dc,14,100,306,128,result.c_str(),i.result==L"win"?RGB(118,228,176):RGB(255,175,160));
             auto delta=i.rating_delta;if(delta!=L"-"&&!delta.empty()&&delta[0]!=L'-'&&delta!=L"0")delta=L"+"+delta;
-            auto rating=i.mode==L"free"?std::wstring(L"フリー対戦  レート変動なし"):L"レート "+i.rating_before+L" → "+i.rating_after+L" ("+delta+L")";
+            auto rating=i.mode==L"free"?std::wstring(tr(L"フリー対戦  レート変動なし")):tr(L"レート ")+i.rating_before+L" → "+i.rating_after+L" ("+delta+L")";
             label(dc,14,128,306,151,rating.c_str(),pale);
         }else if(same&&i.mid!=L"-"&&i.state==L"connected"&&i.candidate_count==L"2"){
-            label(dc,14,76,306,100,L"結果確認中",pale);
-            auto score=L"暫定スコア  "+i.score_own+L" - "+i.score_peer;
+            label(dc,14,76,306,100,tr(L"結果確認中"),pale);
+            auto score=tr(L"暫定スコア  ")+i.score_own+L" - "+i.score_peer;
             label(dc,14,100,306,128,score.c_str(),RGB(233,210,143));
-            auto pending=L"結果報告 2/2  最終確認 "+i.result_confirmation_count+L"/2";
+            auto pending=tr(L"結果報告 2/2  最終確認 ")+i.result_confirmation_count+L"/2";
             label(dc,14,128,306,151,pending.c_str(),pale);
         }else if(same&&i.mid!=L"-"&&status_fresh()&&(i.state==L"connected"||i.state==L"dispatched")&&i.settled_game!=L"-"&&(i.settled_result==L"win"||i.settled_result==L"loss")){
-            auto result=L"前戦 #"+i.settled_game+L" 確定 "+(i.settled_result==L"win"?L"勝利":L"敗北");
+            auto result=tr(L"前戦 #")+i.settled_game+tr(L" 確定 ")+(i.settled_result==L"win"?tr(L"勝利"):tr(L"敗北"));
             label(dc,14,76,306,100,result.c_str(),RGB(118,228,176));
             auto score=i.settled_own+L" - "+i.settled_peer;label(dc,14,100,306,125,score.c_str(),pale);
             auto delta=i.settled_delta;if(!delta.empty()&&delta!=L"-"&&delta!=L"0"&&delta[0]!=L'-')delta=L"+"+delta;
-            auto rate=i.mode==L"ranked"?L"R "+i.settled_rating+L" ("+delta+L")":std::wstring(L"レート変動なし");
+            auto rate=i.mode==L"ranked"?L"R "+i.settled_rating+L" ("+delta+L")":std::wstring(tr(L"レート変動なし"));
             label(dc,14,125,306,151,rate.c_str(),pale);
         }else if(same&&i.mid!=L"-"&&status_fresh()){
-            auto quality=i.quality==L"good"?L"良好":i.quality==L"caution"?L"注意":i.quality==L"too_high"?L"不安定":L"測定中";
+            auto quality=i.quality==L"good"?tr(L"良好"):i.quality==L"caution"?tr(L"注意"):i.quality==L"too_high"?tr(L"不安定"):tr(L"測定中");
             const bool offered=i.state==L"probing"||i.state==L"approval"||i.state==L"waiting_peer";
-            auto line=std::wstring(offered?L"マッチング成立 / 回線: ":L"回線品質: ")+quality;
+            auto line=std::wstring(offered?tr(L"マッチング成立 / 回線: "):tr(L"回線品質: "))+quality;
             label(dc,14,76,306,100,line.c_str(),offered?RGB(118,228,176):pale);
-            auto route=i.route==L"relay"?L"リレー":i.route==L"direct"?L"P2P":L"LAN";
-            auto ping=std::wstring(route)+L"  Ping "+i.ping+L"ms / 損失 "+i.loss+L"%";
+            auto route=i.route==L"relay"?tr(L"リレー"):i.route==L"direct"?L"P2P":L"LAN";
+            auto ping=std::wstring(route)+L"  Ping "+i.ping+tr(L"ms / 損失 ")+i.loss+L"%";
             label(dc,14,100,306,125,ping.c_str(),pale);
-            auto extra=(i.rematch==L"waiting"||i.rematch==L"invited"||i.rematch==L"restart")?L"再戦受付 残り "+i.remaining+L"秒":L"ジッター "+i.jitter+L"ms";
-            if(i.state==L"approval"||i.state==L"waiting_peer"||i.state==L"probing")extra+=L" / 残り "+i.approval_remaining+L"秒";
+            auto extra=(i.rematch==L"waiting"||i.rematch==L"invited"||i.rematch==L"restart")?tr(L"再戦受付 残り ")+i.remaining+tr(L"秒"):tr(L"ジッター ")+i.jitter+L"ms";
+            if(i.state==L"approval"||i.state==L"waiting_peer"||i.state==L"probing")extra+=tr(L" / 残り ")+i.approval_remaining+tr(L"秒");
             label(dc,14,125,306,151,extra.c_str(),pale);
         }else if(i.state==L"waiting"&&same){
-            auto elapsed=L"検索中  "+(i.search_duration==L"-"?i.search_elapsed+L"秒":i.search_duration);label(dc,14,76,306,100,elapsed.c_str(),pale);
-            auto counts=i.friend_room.size()==8?std::wstring(L"フレンド待機人数は非公開"):L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
+            auto elapsed=tr(L"検索中  ")+(i.search_duration==L"-"?i.search_elapsed+tr(L"秒"):i.search_duration);label(dc,14,76,306,100,elapsed.c_str(),pale);
+            auto counts=i.friend_room.size()==8?std::wstring(tr(L"フレンド待機人数は非公開")):tr(L"公開待機: ")+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
             label(dc,14,100,306,125,counts.c_str(),pale);
             if(panel.screen==Screen::Ranked&&status_fresh()&&i.rank_rating!=L"-"){
-                auto stats=L"R"+i.rank_rating+L" "+i.rank_wins+L"勝 "+i.rank_losses+L"敗 / "+i.rank_rate;
+                auto stats=L"R"+i.rank_rating+L" "+i.rank_wins+tr(L"勝 ")+i.rank_losses+tr(L"敗 / ")+i.rank_rate;
                 label(dc,14,125,306,151,stats.c_str(),pale);
             }
         }else if(i.state==L"idle"||i.state==L"cancelled"||i.state==L"expired"||(!same&&terminal_searchable(view()))){
-            auto counts=L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
+            auto counts=tr(L"公開待機: ")+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
             label(dc,14,86,306,112,counts.c_str(),pale);
             if(panel.screen==Screen::Ranked&&status_fresh()&&i.rank_rating!=L"-"){
-                auto stats=L"R"+i.rank_rating+L" "+i.rank_wins+L"勝 "+i.rank_losses+L"敗 / "+i.rank_rate;
+                auto stats=L"R"+i.rank_rating+L" "+i.rank_wins+tr(L"勝 ")+i.rank_losses+tr(L"敗 / ")+i.rank_rate;
                 label(dc,14,112,306,148,stats.c_str(),pale);
             }
 
         }else if(!same&&i.mode!=L"none"&&i.state!=L"idle"){
-            label(dc,14,86,306,124,L"現在の対戦モードを確認してください",pale);
+            label(dc,14,86,306,124,tr(L"現在の対戦モードを確認してください"),pale);
         }
-        auto status=!same&&terminal_searchable(view())?std::wstring(L"次の対戦を検索できます"):match_status();
-        if(i.rematch==L"waiting"&&same&&status_fresh())status=L"相手の再戦承認待ち";
-        else if(i.rematch==L"restart"&&same&&status_fresh()&&i.state!=L"restart_required"&&i.state!=L"rearming")status=L"双方承認済み・再戦準備";
-        if(same&&i.delivery_pending==L"1")status=L"結果送信中・通信復旧待ち";
+        auto status=!same&&terminal_searchable(view())?std::wstring(tr(L"次の対戦を検索できます")):match_status();
+        if(i.rematch==L"waiting"&&same&&status_fresh())status=tr(L"相手の再戦承認待ち");
+        else if(i.rematch==L"restart"&&same&&status_fresh()&&i.state!=L"restart_required"&&i.state!=L"rearming")status=tr(L"双方承認済み・再戦準備");
+        if(same&&i.delivery_pending==L"1")status=tr(L"結果送信中・通信復旧待ち");
         label(dc,14,151,306,172,status.c_str(),i.terminal_reason==L"desync_reported"?RGB(255,190,110):pale);
         for(const auto& b:match_buttons(view(),panel.screen))paint_match_button(dc,b);
-        if(panel.screen==Screen::Free&&friend_available())paint_match_button(dc,{Hit::FriendOpen,L"フレンド対戦（番号）",""});
+        if(panel.screen==Screen::Free&&friend_available())paint_match_button(dc,{Hit::FriendOpen,tr(L"フレンド対戦（番号）"),""});
         if(panel.screen==Screen::Ranked||panel.screen==Screen::Free){
-            fill(dc,14,302,156,338,RGB(49,53,54));label(dc,18,302,152,338,L"通信診断",pale,DT_CENTER);
-            fill(dc,164,302,306,338,RGB(49,53,54));label(dc,168,302,302,338,L"戻る",pale,DT_CENTER);
-        }else{fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");}
+            fill(dc,14,302,156,338,RGB(49,53,54));label(dc,18,302,152,338,tr(L"通信診断"),pale,DT_CENTER);
+            fill(dc,164,302,306,338,RGB(49,53,54));label(dc,168,302,302,338,tr(L"戻る"),pale,DT_CENTER);
+        }else{fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));}
     } else {
-        const wchar_t* title=L"対戦履歴";
-        if(panel.screen==Screen::Ranked)title=L"ランクマッチ（模擬）";
-        if(panel.screen==Screen::Free)title=L"フリーマッチ（模擬）";
-        if(panel.screen==Screen::Ranking)title=L"ランキング（模擬）";
+        const wchar_t* title=tr(L"対戦履歴");
+        if(panel.screen==Screen::Ranked)title=tr(L"ランクマッチ（模擬）");
+        if(panel.screen==Screen::Free)title=tr(L"フリーマッチ（模擬）");
+        if(panel.screen==Screen::Ranking)title=tr(L"ランキング（模擬）");
         label(dc,14,48,306,82,title,RGB(223,195,137));
         if(demo.state==L"offline"){
-            label(dc,14,115,306,150,L"模擬対戦を利用できません",pale);
+            label(dc,14,115,306,150,tr(L"模擬対戦を利用できません"),pale);
         }else{
-            std::wstring rating=L"模擬レート: "+std::to_wstring(demo.rating);
+            std::wstring rating=tr(L"模擬レート: ")+std::to_wstring(demo.rating);
             label(dc,14,86,306,110,rating.c_str(),pale);
             if(panel.screen==Screen::Ranked||panel.screen==Screen::Free){
                 const bool active=demo.state==L"offered"||demo.state==L"ready"||demo.state==L"playing";
                 if(active){
-                    auto opponent=L"模擬対戦相手: "+std::to_wstring(demo.opponent);
+                    auto opponent=tr(L"模擬対戦相手: ")+std::to_wstring(demo.opponent);
                     label(dc,14,110,306,134,opponent.c_str(),pale);
                 }
                 const bool other_mode=active&&demo.mode!=(panel.screen==Screen::Ranked?L"ranked":L"free");
                 if(other_mode){
-                    label(dc,14,138,306,162,L"別の模擬対戦が進行中",pale);
+                    label(dc,14,138,306,162,tr(L"別の模擬対戦が進行中"),pale);
                 }else if(demo.state==L"offered"){
-                    label(dc,14,138,306,162,L"模擬対戦が成立",RGB(118,228,176));
-                    button(dc,174,L"模擬対戦を承認");button(dc,212,L"辞退");
+                    label(dc,14,138,306,162,tr(L"模擬対戦が成立"),RGB(118,228,176));
+                    button(dc,174,tr(L"模擬対戦を承認"));button(dc,212,tr(L"辞退"));
                 }else if(demo.state==L"playing"){
-                    label(dc,14,138,306,162,L"実際のゲーム接続は行いません",pale);
-                    button(dc,174,L"模擬勝利 2-1");button(dc,212,L"模擬敗北 1-2");
+                    label(dc,14,138,306,162,tr(L"実際のゲーム接続は行いません"),pale);
+                    button(dc,174,tr(L"模擬勝利 2-1"));button(dc,212,tr(L"模擬敗北 1-2"));
                 }else if(!active){
-                    auto delta=L"模擬レート変動: "+std::to_wstring(demo.delta);
+                    auto delta=tr(L"模擬レート変動: ")+std::to_wstring(demo.delta);
                     label(dc,14,138,306,162,delta.c_str(),pale);
-                    button(dc,174,L"模擬対戦開始");
+                    button(dc,174,tr(L"模擬対戦開始"));
                 }
-                if(active){fill(dc,14,254,156,286,RGB(49,53,54));label(dc,18,254,152,286,L"模擬中止",pale,DT_CENTER);}
+                if(active){fill(dc,14,254,156,286,RGB(49,53,54));label(dc,18,254,152,286,tr(L"模擬中止"),pale,DT_CENTER);}
             }else{
                 auto record=L"Ranked demo: "+std::to_wstring(demo.wins)+L"W / "+std::to_wstring(demo.losses)+L"L";
                 label(dc,14,125,306,160,record.c_str(),pale);
-                label(dc,14,170,306,210,L"実戦のランキングではありません",pale);
+                label(dc,14,170,306,210,tr(L"実戦のランキングではありません"),pale);
             }
         }
         if(panel.screen==Screen::Ranked||panel.screen==Screen::Free){
-            fill(dc,14,302,156,338,RGB(49,53,54));label(dc,18,302,152,338,L"通信診断",pale,DT_CENTER);
-            fill(dc,164,302,306,338,RGB(49,53,54));label(dc,168,302,302,338,L"戻る",pale,DT_CENTER);
-        }else{fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,L"戻る");}
+            fill(dc,14,302,156,338,RGB(49,53,54));label(dc,18,302,152,338,tr(L"通信診断"),pale,DT_CENTER);
+            fill(dc,164,302,306,338,RGB(49,53,54));label(dc,168,302,302,338,tr(L"戻る"),pale,DT_CENTER);
+        }else{fill(dc,14,302,306,338,RGB(49,53,54));label(dc,25,302,295,338,tr(L"戻る"));}
     }
 }
 struct Quad {float x,y,z,rhw,u,v;};
@@ -891,17 +961,17 @@ void draw_hud(HDC dc){
     fill(dc,0,0,320,48,RGB(20,31,48));
     auto& i=integration;
     std::wstring first=(i.route==L"direct"?L"P2P":i.route==L"relay"?L"RELAY":L"LAN")+std::wstring(L"  RTT ")+i.live_rtt+L" ms  Loss "+i.live_loss+L"%";
-    std::wstring second=L"復旧回数: "+i.recovery_count+L"  "+i.transport;
-    try{if(std::time(nullptr)-std::stoll(i.updated_at)>10)second=L"状態更新が停止";}catch(...){second=L"状態取得不可";}
-    if(i.coordinator!=L"ready")second=L"サーバー: "+i.coordinator;
-    if(i.transport==L"recovering")second=L"リレー再接続中";
-    else if(i.transport==L"peer_unreachable")second=L"相手への通信を確認中";
-    else if(i.transport==L"unavailable")second=L"リレー応答待ち";
-    else if(i.route==L"relay"&&i.last_issue==L"direct_timeout")second=L"P2P停止・リレーへ切替";
+    std::wstring second=tr(L"復旧回数: ")+i.recovery_count+L"  "+i.transport;
+    try{if(std::time(nullptr)-std::stoll(i.updated_at)>10)second=tr(L"状態更新が停止");}catch(...){second=tr(L"状態取得不可");}
+    if(i.coordinator!=L"ready")second=tr(L"サーバー: ")+i.coordinator;
+    if(i.transport==L"recovering")second=tr(L"リレー再接続中");
+    else if(i.transport==L"peer_unreachable")second=tr(L"相手への通信を確認中");
+    else if(i.transport==L"unavailable")second=tr(L"リレー応答待ち");
+    else if(i.route==L"relay"&&i.last_issue==L"direct_timeout")second=tr(L"P2P停止・リレーへ切替");
     if(i.recovery==L"reporting"||i.terminal_reason==L"desync_reported"){
         fill(dc,0,0,320,48,RGB(85,42,23));
-        first=i.recovery==L"reporting"?L"同期ズレ疑い・確認中":L"同期ズレ・結果保留";
-        second=L"ネットワーク画面へ戻る / ランチャー";
+        first=i.recovery==L"reporting"?tr(L"同期ズレ疑い・確認中"):tr(L"同期ズレ・結果保留");
+        second=tr(L"ネットワーク画面へ戻る / ランチャー");
     }
     label(dc,6,0,314,24,first.c_str());label(dc,6,24,314,48,second.c_str(),RGB(167,203,230));
 }
@@ -921,10 +991,10 @@ void draw_announcement(HDC dc){
     }
     fill(dc,14,372,306,373,RGB(156,130,85));
     fill(dc,14,374,306,393,RGB(36,41,45));
-    label(dc,16,374,82,393,L"お知らせ",RGB(246,222,169));
+    label(dc,16,374,82,393,tr(L"お知らせ"),RGB(246,222,169));
     constexpr int left=85,right=304,top=374,bottom=393;
     if(announcement.empty()){
-        label(dc,left,top,right,bottom,L"現在お知らせはありません",RGB(192,189,174));
+        label(dc,left,top,right,bottom,tr(L"現在お知らせはありません"),RGB(192,189,174));
         return;
     }
     SIZE extent{};
@@ -955,7 +1025,7 @@ bool render(IDirect3DDevice9* dev,float x,float y,float w,float h,bool hud=false
     HBITMAP bmp=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
     if(!bmp||!bits){if(bmp)DeleteObject(bmp);DeleteDC(dc);return false;}
     auto old=SelectObject(dc,bmp);
-    HFONT font=CreateFontW(-15,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Yu Mincho");
+    HFONT font=CreateFontW(-15,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,ui_language==UiLanguage::Chinese?L"Microsoft YaHei":ui_language==UiLanguage::English?L"Segoe UI":L"Yu Mincho");
     HGDIOBJ oldfont=font?SelectObject(dc,font):nullptr;
     SetBkMode(dc,TRANSPARENT);if(hud)draw_hud(dc);else{
         draw_panel(dc);
@@ -975,8 +1045,8 @@ bool render(IDirect3DDevice9* dev,float x,float y,float w,float h,bool hud=false
             }
         }
         // The operation guide stays visible; a separate strip is shared by every SokuMatch screen.
-        label(dc,14,338,306,354,panel.screen==Screen::Main?L"上下：選択  A：決定  B：通常へ":L"方向：選択  A：決定  B：戻る",RGB(192,189,174));
-        label(dc,14,354,306,372,L"F8：追加ウィンドウ表示切替",RGB(192,189,174));
+        label(dc,14,338,306,354,panel.screen==Screen::Main?tr(L"上下：選択  A：決定  B：通常へ"):tr(L"方向：選択  A：決定  B：戻る"),RGB(192,189,174));
+        label(dc,14,354,306,372,tr(L"F8：追加ウィンドウ表示切替"),RGB(192,189,174));
         draw_announcement(dc);
     }GdiFlush();
     bool rendered=false;
