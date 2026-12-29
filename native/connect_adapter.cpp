@@ -206,7 +206,7 @@ int __fastcall update(void* menu,void*){
         if(now-return_since>=2000&&(!return_tick||now-return_tick>=500)){
             return_tick=now;write_status(L"connect-return-status.txt","SRRETURN1\n"+gate.last+"\n"+std::to_string(unix_now())+"\n",false);
         }
-    }else{ return_since=return_tick=0; }
+    }else{ if(return_tick)DeleteFileW((dir+L"connect-return-status.txt").c_str());return_since=return_tick=0; }
     // Only a fresh observation of the same active menu; Python independently checks PID/UDP bind.
     if(menu==host_menu&&!host_request.empty()){
         auto now=GetTickCount64();

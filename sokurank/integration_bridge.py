@@ -15,6 +15,7 @@ from .continuation import supported,request_rearm,finish_rearm
 from .dashboard import render_snapshot
 from .queue_activity import QueueActivity,OfferNotifier
 AUTO_SEARCH_GRACE=8
+NATIVE_DEPART_GRACE=8
 from .recommendation import recommend
 from .desync import read_signal
 from .recovery import write_json, report_scope
@@ -286,6 +287,22 @@ class Bridge:
             return (marker.get("match_id"),marker.get("request_id"),marker.get("game_id"),marker.get("state"))==(
                 self.ticket.match_id,self.ticket.request_id,expected.get("game_id"),state) and -1<=time.time()-marker["observed_at"]<=2
         except (OSError,ValueError,KeyError,TypeError):return False
+    def depart_returned(self,d):
+        """Wait for sustained exact native-root evidence; allow in-flight results to settle."""
+        key=(self.ticket.request_id,d.get("series_index",0)) if self.ticket and self.ack else None
+        now=time.monotonic()
+        if not key or not self.native_root_returned():
+            self.depart_key=None;self.depart_since=None;return False
+        if getattr(self,"depart_key",None)!=key:
+            self.depart_key=key;self.depart_since=now
+        if d.get("candidate_count",0)>=2 or now-self.depart_since<NATIVE_DEPART_GRACE:return False
+        self.auto_search=False
+        self.lobby.series_depart(self.token,self.mid,*key)
+        self.details=self.lobby.details(self.token,self.mid)
+        if self.details["state"] not in ("complete","cancelled","expired","disputed"):return False
+        self.state=self.details["state"];self.message=self.details.get("reason") or self.state
+        self.result_seen_at=now;self.close_echo();self.close_tunnel();self.write_status()
+        return True
     def cancel_returned(self,d):
         # Exact match only; no result submission and no reuse of a dispatched ticket.
         self.lobby.stop(self.token,self.mid)
@@ -314,14 +331,16 @@ class Bridge:
             if not finish_rearm(self.folder,self.ticket):return
         except (OSError,ValueError):
             self.state="restart_required" if self.next_action=="rematch" else "failed";self.message="rearm_failed";self.auto_search=False;self.used=True;return
-        action=self.next_action;mode=self.mode;parent=self.mid;details=self.details
+        action=self.next_action;mode=getattr(self,"next_mode",None) or self.mode;parent=self.mid;details=self.details
         if action!="rematch":self.finish_recovery()
         self.close_echo();self.close_tunnel();self.mid=None;self.details=None;self.probe=None;self.ticket=None
         self.series_index=0
         self.ack=self.sent=self.used=self.start_sent=self.candidate_sent=self.abort_sent=False
         self.desync_signal="unavailable";self.desync_sent=False;self.candidate_seen=None
-        self.rearm_sent=False;self.rearm_started=None;self.next_action=None
+        self.rearm_sent=False;self.rearm_started=None;self.next_action=None;self.next_mode=None
+        self.depart_key=None;self.depart_since=None
         self.state="idle";self.message="ready"
+        if action=="idle":self.mode="none";self.friend_code=None
         if action=="rematch":
             self.mid=parent;self.details=details;self.state="waiting_rematch";self.message="waiting_fresh_peer"
             # An interrupted HTTP response can be reconciled by next tick; never rearm again.
@@ -364,7 +383,7 @@ class Bridge:
         """Cancel only a queue or an unclaimed offer, never an active battle."""
         self.auto_search=False
         if self.state=="rearming" and self.next_action=="search":
-            self.next_action="idle"
+            self.next_action="idle";self.next_mode=None
         if not self.used and not self.sent and self.state in ("waiting","probing","approval","waiting_peer","ready"):
             if self.state=="waiting":
                 try:state=self.lobby.cancel_queue(self.token)
@@ -456,6 +475,9 @@ class Bridge:
             self.close_echo();self.close_tunnel();self.mid=None;self.probe=None;self.details=None;self.mode="free";self.auto_search=False;self.friend_code=match_id;self.retry_attempts=0
             self.join_search("free");self.tick();return
         if action in ("start_ranked","start_free"):
+            if match_id=="-" and self.rearm_available() and (not self.rematch_eligible() or (self.details or {}).get("rematch") in ("available","unavailable")):
+                self.auto_search=False;self.friend_code=None;self.retry_attempts=0
+                self.next_mode=action[6:];self.begin_rearm("search");self.write_status();return
             if match_id!="-" or self.used or self.state not in ("idle","waiting","cancelled","expired","failed"):raise MatchError("invalid start")
             self.friend_code=None;self.retry_attempts=0
             self.close_echo();self.close_tunnel();self.mid=None;self.probe=None;self.details=None;self.mode=action[6:]
@@ -575,7 +597,7 @@ class Bridge:
                     self.state=d["state"];self.message=d.get("reason") or self.state;self.result_seen_at=time.monotonic()
                     if self.state=="disputed":self.auto_search=False
                     self.close_tunnel();self.write_status();return
-                if self.lan and self.ack and not self.start_sent and d["state"] in ("cancelled","expired") and not d.get("connected"):
+                if self.lan and self.ack and not self.start_sent and d["state"] in ("cancelled","expired") and not d.get("connected") and not d.get("series_index"):
                     self.finish_connection_failure(d);return
                 self.state="expired" if d["state"]=="expired" else "cancelled";self.message=d.get("reason") or d["state"];self.auto_search=False;self.close_echo();self.close_tunnel()
                 if not self.sent:self.ticket=None;self.used=False
@@ -721,6 +743,7 @@ class Bridge:
                         self.series_index=d["series_index"]
                         self.start_sent=self.candidate_sent=self.abort_sent=False
                         self.candidate_seen=None
+                    if self.internet and "series_index" in d and self.depart_returned(d):return
                     if not self.start_sent:
                         start=self.read_evidence("bound-start.json")
                         if start:
@@ -739,11 +762,11 @@ class Bridge:
                         abort=self.read_evidence("bound-abort.json")
                         if abort:
                             if self.internet and not self.observed_return(abort,abort.get("reason")):
-                                self.message="awaiting_native_return";self.write_status();return
+                                self.message="observation_gap";self.auto_search=False;self.write_status();return
                             self.lobby.abort_observed(self.token,self.mid,{k:v for k,v in abort.items() if k!="game_id"});self.abort_sent=True
                             self.write_status();return
-                    if d.get("connected"):
-                        self.state="connected";self.message="both_battle_starts_observed"
+                    if d.get("connected") or (self.internet and d.get("series_enabled") and self.series_index>0 and self.start_sent):
+                        if d.get("connected"):self.state="connected";self.message="both_battle_starts_observed"
                         if not self.candidate_sent:
                             result=self.read_evidence("bound-candidate.json")
                             if result:

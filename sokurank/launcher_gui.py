@@ -751,9 +751,14 @@ class Launcher:
             evidence=None
             evidence_folder=None
             title_return=TitleReturn();return_written=0
+            last_sample=None;sample_count=0
             folder=dest/"sokurank"
             try:
-                with (dest/"observation.jsonl").open("x",encoding="utf-8") as f:
+                from contextlib import ExitStack
+                with ExitStack() as stack:
+                    f=stack.enter_context((dest/"observation.jsonl").open("x",encoding="utf-8"))
+                    try:trace=stack.enter_context((dest/"battle-transitions.jsonl").open("x",encoding="utf-8"))
+                    except OSError:trace=None
                     while process.poll() is None and not (stop_event and stop_event.is_set()):
                         if (folder/"connection-ticket.json").exists() and (folder/"connect-result.txt").exists():
                             try:
@@ -765,9 +770,10 @@ class Launcher:
                                     evidence_folder.mkdir(parents=True,exist_ok=True)
                                     base_folder=evidence_folder
                                     series_index=0
+                                    gap_games=[];gap_results=[]
                                     series_capable=continuous and supported(folder)
                                     # Discard pre-dispatch observations and retain Giuroll duplicate baseline.
-                                    last=observer.last_ko_notice;observer=Observer(dedup_window_seconds=12,ko_stable_seconds=.6,read_grace_seconds=.6,start_identity="observed",start_stable_seconds=.15);observer.last_ko_notice=last
+                                    last=observer.last_ko_notice;observer=Observer(dedup_window_seconds=12,ko_stable_seconds=.6,read_grace_seconds=.6,start_identity="observed",start_stable_seconds=.15,continuous_replay=series_capable);observer.last_ko_notice=last
                                     title_return=TitleReturn();return_written=0
                             except (OSError,ValueError,TypeError,KeyError):pass
                         try:
@@ -775,9 +781,27 @@ class Launcher:
                             if reader.pid not in (None,process.pid):
                                 reader.close();sample=None
                         except ReadError:sample=None
+                        # Bounded diagnostic only: no pointers, profile names, credentials or network data.
+                        signature=(sample.scene,sample.comm,sample.mode,sample.left_id,sample.right_id,sample.left_win,sample.right_win, sample.battle_key) if sample else None
+                        if trace is not None and signature!=last_sample and sample_count<4096:
+                            changed=bool(signature and last_sample and signature[-1]!=last_sample[-1])
+                            try:
+                                trace.write(json.dumps({"at":int(time.time()*1000),"sample":list(signature[:-1]) if signature else None,"allocation_changed":changed})+"\n")
+                                trace.flush();sample_count+=1
+                            except OSError:trace=None
+                        last_sample=signature
                         for event in observer.feed(sample):
                             f.write(json.dumps(event,ensure_ascii=False)+"\n");f.flush()
                             if evidence:
+                                if series_capable and evidence.state in ("aborted","review"):
+                                    # Do not shift later observed games onto an unresolved server index.
+                                    # Retain their identities for diagnosis without submitting a guessed result.
+                                    gid=event.get("game_id")
+                                    if isinstance(gid,str) and gid!=evidence.game:
+                                        if event.get("event")=="game_observed" and len(gap_games)<128 and gid not in gap_games:gap_games.append(gid)
+                                        if event.get("event")=="result_candidate" and gid in gap_games and gid not in gap_results:gap_results.append(gid)
+                                        try:atomic_write(base_folder/"series-gap.json",json.dumps({"unresolved_index":series_index,"detail":evidence.detail,"later_game_ids":gap_games,"later_candidate_ids":gap_results},ensure_ascii=True).encode("ascii"))
+                                        except OSError:pass
                                 if series_capable and event.get("event")=="game_observed" and evidence.state=="complete_candidate":
                                     series_index+=1
                                     evidence_folder=base_folder/f"game-{series_index}"

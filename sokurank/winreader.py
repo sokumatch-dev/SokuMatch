@@ -119,4 +119,6 @@ class WinReader:
                 self.u32(0x0047579C if self.compatibility=="giuroll-hagb" else 0x008985E4),
                 self.u32(bm+0x88),self.byte(lc+0x573),self.byte(rc+0x573)):
             raise ReadError("Snapshot changed during read")
-        return Sample(scene,comm,mode,lid,rid,lw,rw,ln,rn)
+        if (lc,rc,lid,rid,net)!=(self.u32(bm+0x0c),self.u32(bm+0x10),self.u32(0x00899D10),self.u32(0x00899D30),self.u32(0x008986A0)):
+            raise ReadError("Battle identity changed during read")
+        return Sample(scene,comm,mode,lid,rid,lw,rw,ln,rn,(bm,lc,rc))

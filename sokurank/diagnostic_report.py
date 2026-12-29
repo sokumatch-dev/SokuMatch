@@ -17,7 +17,7 @@ ENUMS = {
     "route": "pending direct relay direct_lan",
     "transport": "ready connecting recovering reconnecting unavailable peer_unreachable direct relay -",
     "terminal_reason": "desync_reported game_interrupted result_confirmation_timeout server_restart",
-    "message": "ready server_restart coordinator_unavailable bridge_error searching search_reconciling action_rejected probe_failed probe_retry native_request_failed native_rejected relay_reconnecting connection_failed_retry_relay connection_failed_retry rearm_timeout rearm_failed awaiting_battle_start awaiting_native_return reviewing_result awaiting_peer_candidate awaiting_result_confirmation waiting_relay_gate search_changed_retry",
+    "message": "ready server_restart coordinator_unavailable bridge_error searching search_reconciling action_rejected probe_failed probe_retry native_request_failed native_rejected relay_reconnecting connection_failed_retry_relay connection_failed_retry rearm_timeout rearm_failed awaiting_battle_start awaiting_native_return observation_gap both_battle_starts_observed reviewing_result awaiting_peer_candidate awaiting_result_confirmation waiting_relay_gate search_changed_retry",
     "probe_failure": "none direct_quality insufficient_samples coordinator_rejected clock_unavailable route_changed",
     "last_issue": "none relay_registration_lost socket_error peer_timeout relay_timeout direct_fallback peer_mapping_changed direct_timeout direct_quality",
     "ping_policy": "unlimited ok over unmeasured invalid",

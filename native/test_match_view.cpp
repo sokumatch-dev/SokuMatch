@@ -38,6 +38,8 @@ int main(){
     s.rematch=L"restart";assert(!has(match_buttons(s,Screen::Ranked),"restart_retry")&&!has(match_buttons(s,Screen::Ranked),"recovery_dismiss"));
     s.recovered=false;s.rearm=true;s.rematch=L"waiting";
     s.state=L"complete";s.rematch=L"available";assert(has(match_buttons(s,Screen::Ranked),"auto_on"));
+    assert(active_match_screen(s,Screen::Free)==Screen::Free&&has(match_buttons(s,Screen::Free),"start_free"));
+    s.state=L"dispatched";assert(active_match_screen(s,Screen::Free)==Screen::Ranked&&!has(match_buttons(s,Screen::Free),"start_free"));
     s.state=L"cancelled";s.used=false;assert(has(match_buttons(s,Screen::Free),"start_free"));
     std::vector<Hit> controls={Hit::DemoPrimary,Hit::DemoAbort,Hit::Back};
     assert(control_at(controls,Screen::Ranked,20,175)==Hit::DemoPrimary);
