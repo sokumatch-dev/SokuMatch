@@ -107,7 +107,7 @@ observation.jsonl、menu-status.txt 等の必要な部分を管理者へ共有�
 SokuMatchはゲームへのMOD読み込み等を行うため、一部のセキュリティソフトで警告・隔離が発生することがあります。
 すべての検出が誤検知とは限りません。公式サイト（https://sokumatch-official.vercel.app）から入手したZIPと掲載SHA-256を確認し、最新のセキュリティソフトで検査してください。
 Windows PowerShellでZIPのSHA-256を確認する例：
-Get-FileHash -Algorithm SHA256 -LiteralPath "SokuMatch-Windows-v1.0.9.zip"
+Get-FileHash -Algorithm SHA256 -LiteralPath "SokuMatch-Windows-v1.0.10.zip"
 ハッシュ不一致、身に覚えのない検出、検査で安全性を確認できない場合は起動せず、検出名・製品名・バージョンを公式XのDMに連絡してください。
 誤検知と確認できた場合に限り、製品の公式手順で対象ファイルだけを例外登録する必要があることがあります。
 保護機能全体を停止したり、ドライブ全体・ゲームフォルダ全体を除外したりしないでください。不要になった例外は削除してください。

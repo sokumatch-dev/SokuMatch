@@ -17,8 +17,8 @@ Giurollの改造版はソースから生成します。元のGiuroll DLLは上�
 Windows build and provenance が、改造版Giurollの生成、回帰テスト、DLL、ランチャーのビルド、ZIP展開後の自己テスト、SHA-256の照合、ZIP来歴証明を行います。実際のゲームは起動しません。成功したランのArtifactsから SokuMatch-Windows を取得し、その内側の ZIP を比較対象にします。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\SokuMatch-Windows-v1.0.9.zip
-gh attestation verify .\SokuMatch-Windows-v1.0.9.zip --repo OWNER/SokuMatch
+Get-FileHash -Algorithm SHA256 .\SokuMatch-Windows-v1.0.10.zip
+gh attestation verify .\SokuMatch-Windows-v1.0.10.zip --repo OWNER/SokuMatch
 ```
 OWNERは公式サイトに掲載された専用GitHubアカウント名です。GH CLIが必要です。公開されたコミットとワークフロー、実行結果、ハッシュを照合してください。失敗した場合は実行せず問い合わせてください。
 

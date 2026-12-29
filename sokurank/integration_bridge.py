@@ -14,6 +14,7 @@ from .settings import atomic_write
 from .continuation import supported,request_rearm,finish_rearm
 from .dashboard import render_snapshot
 from .queue_activity import QueueActivity,OfferNotifier
+from .result_delivery import ResultDelivery,rank_fields,settled_fields
 AUTO_SEARCH_GRACE=8
 NATIVE_DEPART_GRACE=8
 from .recommendation import recommend
@@ -42,6 +43,7 @@ class Bridge:
         try:self.ping_limit=load_limit(self.policy_path)
         except (OSError,ValueError,UnicodeError):self.ping_limit=0;self.policy_error=True
         self.queue_activity=QueueActivity();self.offer_notifier=OfferNotifier()
+        self.result_delivery=ResultDelivery();self.rank_stats={}
         self.queue_wait=None;self.last_transport={};self.retry_attempts=0;self.last_event=None;self.readiness_protocol=False
         self.lan="server_ip" in config;self.internet="relay_ip" in config;self.tunnel=None;self.route_reported=False;self.prefer_relay_next=False
         self.transport_pending=False;self.transport_preference=None;self.route_verdict=None;self.probe_retries=0;self.probe_retry_at=0;self.probe_failure="none"
@@ -53,6 +55,7 @@ class Bridge:
                 self.lobby=InternetClient(config)
             else:self.lobby=LanClient(config)
             identity=self.lobby.profile(self.token)
+            self.rank_stats=rank_fields(identity)
             if self.internet:self.queue_activity.observe(identity)
             self.friend_capable=self.internet and identity.get("friend_room_protocol")==1
             self.host_preference_capable=self.internet and identity.get("host_preference_protocol")==1
@@ -88,6 +91,7 @@ class Bridge:
         self.last_dashboard=now
         try:
             data=dict(self.lobby.dashboard(self.token))
+            self.rank_stats=rank_fields(data.get("me")) or self.rank_stats
             pairs=data.pop("matchups",[])
             if not isinstance(pairs,list) or len(pairs)>400:raise ValueError("invalid matchups")
             lines=[]
@@ -197,6 +201,14 @@ class Bridge:
         if self.config.get("invite_reference"):
             values.update(auth_state="authenticated" if self.coordinator=="ready" else "reconnecting" if self.coordinator=="reconnecting" else "restart_required",
                           auth_profile=self.config["name"],force_relay=int(self.config["force_relay"]))
+        values["search_duration"]=f"{queued//60:02d}:{queued%60:02d}"
+        if self.coordinator=="ready":
+            self.rank_stats=rank_fields(d.get("rank_stats")) or getattr(self,"rank_stats",{})
+            values.update(self.rank_stats)
+            if not d.get("connected"):values.update(settled_fields(d.get("last_settled")))
+        delivery=getattr(self,"result_delivery",None)
+        if delivery and delivery.current(self.mid,self.ticket,getattr(self,"series_index",0)) and not delivery.acknowledged:
+            values["delivery_pending"]=1
         values.update(getattr(self,"host_diagnostics",{}))
         activity=getattr(self,"queue_activity",None)
         if activity:values.update(activity.fields(self.coordinator=="ready" and self.state!="maintenance"))
@@ -295,6 +307,14 @@ class Bridge:
             self.depart_key=None;self.depart_since=None;return False
         if getattr(self,"depart_key",None)!=key:
             self.depart_key=key;self.depart_since=now
+        delivery=getattr(self,"result_delivery",None)
+        if now-self.depart_since<60:
+            if delivery and delivery.current(self.mid,self.ticket,d.get("series_index",0)) and not delivery.acknowledged:return False
+            # A KO may have been observed during the outage, before capture.
+            # Delay departure only for an exact ticket-bound current candidate.
+            if not self.candidate_sent:
+                ev=self.read_evidence("bound-candidate.json")
+                if isinstance(ev,dict) and (ev.get("match_id"),ev.get("request_id"),ev.get("role"))==(self.mid,self.ticket.request_id,self.ticket.role):return False
         if d.get("candidate_count",0)>=2 or now-self.depart_since<NATIVE_DEPART_GRACE:return False
         self.auto_search=False
         self.lobby.series_depart(self.token,self.mid,*key)
@@ -335,6 +355,7 @@ class Bridge:
         if action!="rematch":self.finish_recovery()
         self.close_echo();self.close_tunnel();self.mid=None;self.details=None;self.probe=None;self.ticket=None
         self.series_index=0
+        self.result_delivery=ResultDelivery()
         self.ack=self.sent=self.used=self.start_sent=self.candidate_sent=self.abort_sent=False
         self.desync_signal="unavailable";self.desync_sent=False;self.candidate_seen=None
         self.rearm_sent=False;self.rearm_started=None;self.next_action=None;self.next_mode=None
@@ -552,6 +573,7 @@ class Bridge:
             self.write_status();return
         if self.lan and (self.state=="idle" or (self.internet and self.state in ("cancelled","expired"))) and time.monotonic()-self.last_idle_ping>=5:
             identity=self.lobby.profile(self.token);self.last_idle_ping=time.monotonic()
+            self.rank_stats=rank_fields(identity) or getattr(self,"rank_stats",{})
             if self.internet:self.queue_activity.observe(identity)
         if self.state=="waiting":
             s=self.lobby.poll(self.token)
@@ -741,6 +763,7 @@ class Bridge:
                         self.write_status();return
                     if self.internet and d.get("series_enabled") and d["series_index"]>self.series_index:
                         self.series_index=d["series_index"]
+                        self.result_delivery=ResultDelivery()
                         self.start_sent=self.candidate_sent=self.abort_sent=False
                         self.candidate_seen=None
                     if self.internet and "series_index" in d and self.depart_returned(d):return
@@ -768,7 +791,10 @@ class Bridge:
                     if d.get("connected") or (self.internet and d.get("series_enabled") and self.series_index>0 and self.start_sent):
                         if d.get("connected"):self.state="connected";self.message="both_battle_starts_observed"
                         if not self.candidate_sent:
-                            result=self.read_evidence("bound-candidate.json")
+                            delivery=getattr(self,"result_delivery",None)
+                            if delivery is None:self.result_delivery=delivery=ResultDelivery()
+                            pending=delivery.current(self.mid,self.ticket,self.series_index)
+                            result=json.loads(delivery.raw) if pending else self.read_evidence("bound-candidate.json")
                             if result:
                                 # Give the native detector time to publish a late KO-time flag.
                                 if self.desync_signal in ("armed","waiting_baseline"):
@@ -778,7 +804,10 @@ class Bridge:
                                 if read_signal(self.folder,self.ticket)=="suspected" and not self.desync_sent:
                                     self.desync_signal="suspected";self.write_status();return
                                 if self.process is not None and self.process.poll() is not None:return
-                                self.lobby.candidate(self.token,self.mid,result);self.candidate_sent=True
+                                delivery.capture(self.mid,self.ticket,self.series_index,result)
+                                self.message="sending_result"
+                                delivery.submit(self.lobby,self.token,self.mid,self.ticket,self.series_index,d)
+                                self.candidate_sent=True
                         if self.candidate_sent:
                             self.message="awaiting_peer_candidate"
                             if d.get("candidate_count")==2:
@@ -790,7 +819,8 @@ class Bridge:
                                             self.desync_signal="suspected";self.write_status();return
                                         if self.process is not None and self.process.poll() is not None:return
                                         if self.internet and d.get("series_enabled"):
-                                            gid=self.read_evidence("bound-candidate.json")["game_id"]
+                                            delivery=getattr(self,"result_delivery",None)
+                                            gid=delivery.game_id if delivery and delivery.current(self.mid,self.ticket,self.series_index) else self.read_evidence("bound-candidate.json")["game_id"]
                                             self.lobby.series_confirm(self.token,self.mid,self.ticket.request_id,self.series_index,gid)
                                             self.message="awaiting_result_confirmation";self.write_status();return
                                         # Legacy settlement revokes the relay gate for BOTH peers. Never

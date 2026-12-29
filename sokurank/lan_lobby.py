@@ -450,6 +450,23 @@ class LanLobby(IntegrationLobby):
                 d["rematch"]="restart" if rm[role+"_vote"] and rm[other+"_vote"] else "waiting" if rm[role+"_vote"] else "invited"
             d["rematch_remaining"]=max(0,int(rm["expires"]-self.clock())) if rm and d["rematch"] in ("waiting","invited","restart") else 0
             d["desync_source"]="giuroll_suspected" if m["reason"]=="desync_reported" and self.one("SELECT 1 FROM integrity_flags WHERE match_id=? AND code IN ('giuroll_desync_suspected_host','giuroll_desync_suspected_guest')",(mid,)) else "manual" if m["reason"]=="desync_reported" else "none"
+            # v1.0.10: authenticated, read-only receipts. No new storage or rating writes.
+            own=self.one("SELECT evidence FROM observed_candidates WHERE match_id=? AND role=?",(mid,role))
+            d["own_candidate_sha256"]=hashlib.sha256(own["evidence"].encode("utf8")).hexdigest() if own else None
+            prior=self.one("""SELECT m.*,g.idx FROM series_games g JOIN matches m ON m.id=g.child
+                WHERE g.parent=? AND m.state='complete' AND m.winner IS NOT NULL ORDER BY g.idx DESC LIMIT 1""",(mid,))
+            # Only confirmed child results, never a pending candidate.
+            d["last_settled"]=None
+            if prior:
+                ev=self.one("SELECT evidence FROM observed_candidates WHERE match_id=? AND role=?",(prior["id"],role))
+                if ev and prior[role+"_delta"] is not None:
+                    score=json.loads(ev["evidence"])
+                    d["last_settled"]={"index":prior["idx"],"result":"win" if prior["winner"]==pid else "loss",
+                        "own_rounds":score["own_rounds"],"opponent_rounds":score["opponent_rounds"],
+                        "rating_before":prior[role+"_rating"],"rating_after":prior[role+"_rating"]+prior[role+"_delta"],
+                        "rating_delta":prior[role+"_delta"]}
+            me=self.one("SELECT rating,wins,losses FROM players WHERE id=?",(pid,))
+            d["rank_stats"]={k:me[k] for k in ("rating","wins","losses")}
             d["candidate_count"]=self.one("SELECT count(*) n FROM observed_candidates WHERE match_id=?",(mid,))["n"]
             review=self.one("SELECT ready_at FROM result_review WHERE match_id=?",(mid,))
             votes=self.db.execute("SELECT role FROM result_confirmations WHERE match_id=?",(mid,)).fetchall()

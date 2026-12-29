@@ -191,6 +191,7 @@ void demo_action(Hit hit){
 
 struct IntegrationStatus {
     bool friend_capable=false;std::wstring friend_room,queue_ranked,queue_free;
+    std::wstring rank_rating,rank_wins,rank_losses,rank_rate,settled_game,settled_result,settled_own,settled_peer,settled_delta,settled_rating,search_duration,delivery_pending;
     bool enabled=false,used=false,peer_accepted=false,continuous=false,auto_search=false,rearm_available=false,recovered=false;
     std::wstring avoid_repeat,auth_state,auth_profile,force_relay,notice,dashboard_status,auto_remaining,ping_limit,ping_policy,rank_window,detector,recovery,remaining,search_elapsed,approval_remaining,state,mode,mid,opponent,role,ping,jitter,loss,message,result,score_own,score_peer,rating_before,rating_after,rating_delta,rematch,route,transport,rec_delay,rec_rollback,quality,coordinator,updated_at,live_rtt,live_loss,recovery_count,last_issue,terminal_reason,candidate_count,result_confirmation_count,result_review_remaining,opponent_rating;
 } integration;
@@ -219,6 +220,8 @@ void refresh_integration(){
     auto read=[&](const wchar_t* k){auto i=snapshot.find(k);return i==snapshot.end()?std::wstring(L"-"):i->second;};
     integration.friend_capable=read(L"friend_capable")==L"1";integration.friend_room=read(L"friend_room");integration.avoid_repeat=read(L"avoid_repeat");integration.auth_state=read(L"auth_state");integration.auth_profile=read(L"auth_profile");integration.force_relay=read(L"force_relay");
     integration.queue_ranked=read(L"queue_ranked");integration.queue_free=read(L"queue_free");
+    integration.rank_rating=read(L"rank_rating");integration.rank_wins=read(L"rank_wins");integration.rank_losses=read(L"rank_losses");integration.rank_rate=read(L"rank_rate");
+    integration.settled_game=read(L"settled_game");integration.settled_result=read(L"settled_result");integration.settled_own=read(L"settled_own");integration.settled_peer=read(L"settled_peer");integration.settled_delta=read(L"settled_delta");integration.settled_rating=read(L"settled_rating");integration.search_duration=read(L"search_duration");integration.delivery_pending=read(L"delivery_pending");
     integration.state=read(L"state");integration.mode=read(L"mode");integration.mid=read(L"match_id");
     integration.opponent=read(L"opponent");integration.role=read(L"role");integration.ping=read(L"ping");
     integration.jitter=read(L"jitter");integration.loss=read(L"loss");integration.message=read(L"message");integration.notice=read(L"notice");integration.dashboard_status=read(L"dashboard_status");integration.auto_remaining=read(L"auto_remaining");integration.ping_limit=read(L"ping_limit");integration.ping_policy=read(L"ping_policy");integration.rank_window=read(L"rank_window");
@@ -762,6 +765,13 @@ void draw_panel(HDC dc){
             label(dc,14,100,306,128,score.c_str(),RGB(233,210,143));
             auto pending=L"結果報告 2/2  最終確認 "+i.result_confirmation_count+L"/2";
             label(dc,14,128,306,151,pending.c_str(),pale);
+        }else if(same&&i.mid!=L"-"&&status_fresh()&&(i.state==L"connected"||i.state==L"dispatched")&&i.settled_game!=L"-"&&(i.settled_result==L"win"||i.settled_result==L"loss")){
+            auto result=L"前戦 #"+i.settled_game+L" 確定 "+(i.settled_result==L"win"?L"勝利":L"敗北");
+            label(dc,14,76,306,100,result.c_str(),RGB(118,228,176));
+            auto score=i.settled_own+L" - "+i.settled_peer;label(dc,14,100,306,125,score.c_str(),pale);
+            auto delta=i.settled_delta;if(!delta.empty()&&delta!=L"-"&&delta!=L"0"&&delta[0]!=L'-')delta=L"+"+delta;
+            auto rate=i.mode==L"ranked"?L"R "+i.settled_rating+L" ("+delta+L")":std::wstring(L"レート変動なし");
+            label(dc,14,125,306,151,rate.c_str(),pale);
         }else if(same&&i.mid!=L"-"&&status_fresh()){
             auto quality=i.quality==L"good"?L"良好":i.quality==L"caution"?L"注意":i.quality==L"too_high"?L"不安定":L"測定中";
             const bool offered=i.state==L"probing"||i.state==L"approval"||i.state==L"waiting_peer";
@@ -774,12 +784,20 @@ void draw_panel(HDC dc){
             if(i.state==L"approval"||i.state==L"waiting_peer"||i.state==L"probing")extra+=L" / 残り "+i.approval_remaining+L"秒";
             label(dc,14,125,306,151,extra.c_str(),pale);
         }else if(i.state==L"waiting"&&same){
-            auto elapsed=L"検索中  "+i.search_elapsed+L"秒";label(dc,14,76,306,100,elapsed.c_str(),pale);
+            auto elapsed=L"検索中  "+(i.search_duration==L"-"?i.search_elapsed+L"秒":i.search_duration);label(dc,14,76,306,100,elapsed.c_str(),pale);
             auto counts=i.friend_room.size()==8?std::wstring(L"フレンド待機人数は非公開"):L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
             label(dc,14,100,306,125,counts.c_str(),pale);
+            if(panel.screen==Screen::Ranked&&status_fresh()&&i.rank_rating!=L"-"){
+                auto stats=L"R"+i.rank_rating+L" "+i.rank_wins+L"勝 "+i.rank_losses+L"敗 / "+i.rank_rate;
+                label(dc,14,125,306,151,stats.c_str(),pale);
+            }
         }else if(i.state==L"idle"||i.state==L"cancelled"||i.state==L"expired"||(!same&&terminal_searchable(view()))){
             auto counts=L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
             label(dc,14,86,306,112,counts.c_str(),pale);
+            if(panel.screen==Screen::Ranked&&status_fresh()&&i.rank_rating!=L"-"){
+                auto stats=L"R"+i.rank_rating+L" "+i.rank_wins+L"勝 "+i.rank_losses+L"敗 / "+i.rank_rate;
+                label(dc,14,112,306,148,stats.c_str(),pale);
+            }
 
         }else if(!same&&i.mode!=L"none"&&i.state!=L"idle"){
             label(dc,14,86,306,124,L"現在の対戦モードを確認してください",pale);
@@ -787,6 +805,7 @@ void draw_panel(HDC dc){
         auto status=!same&&terminal_searchable(view())?std::wstring(L"次の対戦を検索できます"):match_status();
         if(i.rematch==L"waiting"&&same&&status_fresh())status=L"相手の再戦承認待ち";
         else if(i.rematch==L"restart"&&same&&status_fresh()&&i.state!=L"restart_required"&&i.state!=L"rearming")status=L"双方承認済み・再戦準備";
+        if(same&&i.delivery_pending==L"1")status=L"結果送信中・通信復旧待ち";
         label(dc,14,151,306,172,status.c_str(),i.terminal_reason==L"desync_reported"?RGB(255,190,110):pale);
         for(const auto& b:match_buttons(view(),panel.screen))paint_match_button(dc,b);
         if(panel.screen==Screen::Free&&friend_available())paint_match_button(dc,{Hit::FriendOpen,L"フレンド対戦（番号）",""});
