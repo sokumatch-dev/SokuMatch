@@ -13,6 +13,7 @@ from .probe import Echo,measure
 from .settings import atomic_write
 from .continuation import supported,request_rearm,finish_rearm
 from .dashboard import render_snapshot
+from .queue_activity import QueueActivity,OfferNotifier
 AUTO_SEARCH_GRACE=8
 from .recommendation import recommend
 from .desync import read_signal
@@ -39,6 +40,7 @@ class Bridge:
         self.policy_error=False
         try:self.ping_limit=load_limit(self.policy_path)
         except (OSError,ValueError,UnicodeError):self.ping_limit=0;self.policy_error=True
+        self.queue_activity=QueueActivity();self.offer_notifier=OfferNotifier()
         self.queue_wait=None;self.last_transport={};self.retry_attempts=0;self.last_event=None;self.readiness_protocol=False
         self.lan="server_ip" in config;self.internet="relay_ip" in config;self.tunnel=None;self.route_reported=False;self.prefer_relay_next=False
         self.transport_pending=False;self.transport_preference=None;self.route_verdict=None;self.probe_retries=0;self.probe_retry_at=0;self.probe_failure="none"
@@ -50,6 +52,7 @@ class Bridge:
                 self.lobby=InternetClient(config)
             else:self.lobby=LanClient(config)
             identity=self.lobby.profile(self.token)
+            if self.internet:self.queue_activity.observe(identity)
             self.friend_capable=self.internet and identity.get("friend_room_protocol")==1
             self.host_preference_capable=self.internet and identity.get("host_preference_protocol")==1
             self.readiness_protocol=self.internet and identity.get("transport_ready_protocol")==1
@@ -194,6 +197,8 @@ class Bridge:
             values.update(auth_state="authenticated" if self.coordinator=="ready" else "reconnecting" if self.coordinator=="reconnecting" else "restart_required",
                           auth_profile=self.config["name"],force_relay=int(self.config["force_relay"]))
         values.update(getattr(self,"host_diagnostics",{}))
+        activity=getattr(self,"queue_activity",None)
+        if activity:values.update(activity.fields(self.coordinator=="ready" and self.state!="maintenance"))
         values.update({k:diag.get(k,"-") for k in ("direct_reason","direct_samples","game_direct_tx","game_direct_rx","game_relay_tx","game_relay_rx","local_game_rx","local_game_tx","gate_drops")})
         values.update(host_open=int(bool(d.get("host_open"))),direct_allowed=int(bool(d.get("direct_allowed"))),both_transport_ready=int(bool(d.get("both_transport_ready"))),host_ready=int(bool(d.get("host_ready"))),host_gate_ready=int(bool(d.get("host_gate_ready"))),dispatch_sent=int(self.sent),dispatch_ack=int(self.ack),retry_attempts=getattr(self,"retry_attempts",0))
         data=("[Integration]\n"+"".join(f"{k}={v}\n" for k,v in values.items())).encode("utf-16")
@@ -523,15 +528,18 @@ class Bridge:
                 if self.details.get("rematch")=="restart":self.begin_rearm("rematch")
                 elif self.state=="complete" and self.auto_search and time.monotonic()-self.result_seen_at>=AUTO_SEARCH_GRACE and self.details.get("rematch") in ("available","unavailable"):self.begin_rearm("search")
             self.write_status();return
-        if self.lan and self.state=="idle" and time.monotonic()-self.last_idle_ping>=5:
-            self.lobby.profile(self.token);self.last_idle_ping=time.monotonic()
+        if self.lan and (self.state=="idle" or (self.internet and self.state in ("cancelled","expired"))) and time.monotonic()-self.last_idle_ping>=5:
+            identity=self.lobby.profile(self.token);self.last_idle_ping=time.monotonic()
+            if self.internet:self.queue_activity.observe(identity)
         if self.state=="waiting":
             s=self.lobby.poll(self.token)
+            if self.internet:self.queue_activity.observe(s)
             if s["state"]=="waiting":
                 q=s.get("wait_seconds");self.queue_wait=q if type(q) is int and q>=0 else None
             if s["state"]=="idle":self.state="cancelled";self.message="queue_expired";self.auto_search=False
             elif s["state"]=="offered":
                 self.mid=s["id"];self.details=self.lobby.details(self.token,self.mid);self.state="probing"
+                if self.internet:self.offer_notifier.offer(self.mid,self.details,self.process)
                 self.start_echo(self.details)
         if self.mid and self.state not in ("cancelled","expired","failed","complete","disputed") and (self.lan or self.state!="dispatched"):
             d=self.lobby.details(self.token,self.mid);self.details=d
@@ -928,6 +936,7 @@ def run_bridge(folder,process,config,*,stop_event=None):
                 now=time.monotonic()
                 if failure_since is None:failure_since=now
                 b.coordinator="reconnecting";b.auto_search=False;b.write_status()
+                if getattr(b,"queue_activity",None):b.queue_activity.observe({})
                 if now-failure_since>=(60 if b.ticket and b.mid else 30):
                     if idle_renewable(b):
                         discard_request(folder);renewing=True;return REAUTHENTICATE

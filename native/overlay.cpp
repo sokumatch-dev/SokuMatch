@@ -190,7 +190,7 @@ void demo_action(Hit hit){
 }
 
 struct IntegrationStatus {
-    bool friend_capable=false;std::wstring friend_room;
+    bool friend_capable=false;std::wstring friend_room,queue_ranked,queue_free;
     bool enabled=false,used=false,peer_accepted=false,continuous=false,auto_search=false,rearm_available=false,recovered=false;
     std::wstring avoid_repeat,auth_state,auth_profile,force_relay,notice,dashboard_status,auto_remaining,ping_limit,ping_policy,rank_window,detector,recovery,remaining,search_elapsed,approval_remaining,state,mode,mid,opponent,role,ping,jitter,loss,message,result,score_own,score_peer,rating_before,rating_after,rating_delta,rematch,route,transport,rec_delay,rec_rollback,quality,coordinator,updated_at,live_rtt,live_loss,recovery_count,last_issue,terminal_reason,candidate_count,result_confirmation_count,result_review_remaining,opponent_rating;
 } integration;
@@ -218,6 +218,7 @@ void refresh_integration(){
     if(!ok)return;
     auto read=[&](const wchar_t* k){auto i=snapshot.find(k);return i==snapshot.end()?std::wstring(L"-"):i->second;};
     integration.friend_capable=read(L"friend_capable")==L"1";integration.friend_room=read(L"friend_room");integration.avoid_repeat=read(L"avoid_repeat");integration.auth_state=read(L"auth_state");integration.auth_profile=read(L"auth_profile");integration.force_relay=read(L"force_relay");
+    integration.queue_ranked=read(L"queue_ranked");integration.queue_free=read(L"queue_free");
     integration.state=read(L"state");integration.mode=read(L"mode");integration.mid=read(L"match_id");
     integration.opponent=read(L"opponent");integration.role=read(L"role");integration.ping=read(L"ping");
     integration.jitter=read(L"jitter");integration.loss=read(L"loss");integration.message=read(L"message");integration.notice=read(L"notice");integration.dashboard_status=read(L"dashboard_status");integration.auto_remaining=read(L"auto_remaining");integration.ping_limit=read(L"ping_limit");integration.ping_policy=read(L"ping_policy");integration.rank_window=read(L"rank_window");
@@ -253,6 +254,9 @@ bool send_integration(const char* action,const std::wstring& mid){
 }
 bool status_fresh(){
     try{auto age=std::time(nullptr)-std::stoll(integration.updated_at);return integration_read_ok&&age>=-2&&age<=10&&integration.coordinator==L"ready";}catch(...){return false;}
+}
+std::wstring queue_count(const std::wstring& value){
+    return queue_count_text(value,status_fresh());
 }
 MatchUi view(){
     const auto& i=integration;
@@ -588,7 +592,12 @@ void draw_panel(HDC dc){
     if(previous_font)SelectObject(dc,previous_font);
     if(version_font)DeleteObject(version_font);
     if(panel.screen==Screen::Main){
-        button(dc,48,L"ランクマッチ");button(dc,90,L"フリーマッチ");button(dc,132,L"ランキング");
+        if(integration.enabled){
+            auto ranked=L"ランクマッチ  待機 "+queue_count(integration.queue_ranked);
+            auto free=L"フリーマッチ  待機 "+queue_count(integration.queue_free);
+            button(dc,48,ranked.c_str());button(dc,90,free.c_str());
+        }else{button(dc,48,L"ランクマッチ");button(dc,90,L"フリーマッチ");}
+        button(dc,132,L"ランキング");
         button(dc,174,L"対戦履歴");button(dc,216,L"通信設定");
         button(dc,258,L"キャラクター別戦績");
         button(dc,300,L"通常のネット対戦");
@@ -753,7 +762,9 @@ void draw_panel(HDC dc){
             label(dc,14,128,306,151,pending.c_str(),pale);
         }else if(same&&i.mid!=L"-"&&status_fresh()){
             auto quality=i.quality==L"good"?L"良好":i.quality==L"caution"?L"注意":i.quality==L"too_high"?L"不安定":L"測定中";
-            auto line=std::wstring(L"回線品質: ")+quality;label(dc,14,76,306,100,line.c_str(),pale);
+            const bool offered=i.state==L"probing"||i.state==L"approval"||i.state==L"waiting_peer";
+            auto line=std::wstring(offered?L"マッチング成立 / 回線: ":L"回線品質: ")+quality;
+            label(dc,14,76,306,100,line.c_str(),offered?RGB(118,228,176):pale);
             auto route=i.route==L"relay"?L"リレー":i.route==L"direct"?L"P2P":L"LAN";
             auto ping=std::wstring(route)+L"  Ping "+i.ping+L"ms / 損失 "+i.loss+L"%";
             label(dc,14,100,306,125,ping.c_str(),pale);
@@ -761,7 +772,12 @@ void draw_panel(HDC dc){
             if(i.state==L"approval"||i.state==L"waiting_peer"||i.state==L"probing")extra+=L" / 残り "+i.approval_remaining+L"秒";
             label(dc,14,125,306,151,extra.c_str(),pale);
         }else if(i.state==L"waiting"&&same){
-            auto elapsed=L"検索中  "+i.search_elapsed+L"秒";label(dc,14,86,306,112,elapsed.c_str(),pale);
+            auto elapsed=L"検索中  "+i.search_elapsed+L"秒";label(dc,14,76,306,100,elapsed.c_str(),pale);
+            auto counts=i.friend_room.size()==8?std::wstring(L"フレンド待機人数は非公開"):L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
+            label(dc,14,100,306,125,counts.c_str(),pale);
+        }else if(i.state==L"idle"||i.state==L"cancelled"||i.state==L"expired"){
+            auto counts=L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
+            label(dc,14,86,306,112,counts.c_str(),pale);
 
         }else if(!same&&i.mode!=L"none"&&i.state!=L"idle"){
             label(dc,14,86,306,124,L"現在の対戦モードを確認してください",pale);
