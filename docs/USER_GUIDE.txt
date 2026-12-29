@@ -1,5 +1,6 @@
 SokuMatch v1.0.10　使い方
 =========================
+English: README.en.txt / 简体中文: README.zh-CN.txt
 
 ■ 開発・お知らせ（SokuMatch）
 X: https://x.com/TenSokuMatch
@@ -91,7 +92,8 @@ Ping上限はオンライン設定で調整できます。
 
 ■ 9. フォルダー
 SokuMatch.exe：通常起動
-README.txt／困ったときは.txt：案内
+README.txt／README.en.txt／README.zh-CN.txt：使い方（日本語・英語・簡体字中国語）
+困ったときは.txt／Troubleshooting.en.txt／Troubleshooting.zh-CN.txt：困ったときは
 userdata：初回起動後に作成。設定・診断ログ（勝敗はサーバー管理）
 tools：設定画面・安全起動・再認証
 _internal／build／licenses：実行に必要なファイル、ライセンス（移動・削除しない）

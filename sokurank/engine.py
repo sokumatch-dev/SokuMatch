@@ -51,6 +51,7 @@ class Observer:
         self.ko_since=None;self.missing_since=None
         self.start_seen=None;self.start_since=None
         self.completed_key=();self.replay_seen=None;self.replay_since=None
+        self.replay_zero=None;self.replay_progress=None;self.replay_progress_since=None
 
     def event(self, kind, **fields):
         result = dict(event=kind, observed_at=datetime.now(timezone.utc).isoformat(),
@@ -62,11 +63,12 @@ class Observer:
         out = []
         if s is None:
             # A short sampling gap after a final KO must not itself create a new game.
-            if self.continuous_replay and self.active and self.emitted and self.completed_key:
+            if self.continuous_replay and self.active and self.emitted:
+                # Keep a completed anchor through transitional reads. Never
+                # infer a new game from a read gap or a reset scoreboard alone.
                 self.replay_seen=self.replay_since=None
-                now=self.clock()
-                if self.missing_since is None:self.missing_since=now
-                if now-self.missing_since<2:return out
+                self.replay_zero=self.replay_progress=self.replay_progress_since=None
+                return out
             if self.start_identity and self.ready and not self.active:
                 self.start_seen=None;self.start_since=None
                 now=self.clock()
@@ -105,6 +107,8 @@ class Observer:
             return out
 
         if s.scene not in BATTLE or s.comm != BATTLE[s.scene]:
+            if self.continuous_replay and self.active and self.emitted and s.scene!=2:
+                return self.feed(None)
             if self.active and not self.emitted:
                 out.append(self.event("observation_aborted", reason="not_network_battle"))
             self.reset()
@@ -114,6 +118,8 @@ class Observer:
                  and 0 <= s.left_win <= 2 and 0 <= s.right_win <= 2
                  and s.mode >= 0)
         if not valid:
+            if self.continuous_replay and self.active and self.emitted:
+                return self.feed(None)
             if self.start_identity and self.ready and not self.active:
                 self.start_seen=None;self.start_since=None
                 return out
@@ -122,26 +128,43 @@ class Observer:
             self.reset()
             return out
         identity = (s.comm,s.left_id,s.right_id,s.left_name,s.right_name)
+        proven_replay=False
         if self.continuous_replay and self.active and self.emitted:
-            # Direct rematch can skip PRE. A scoreboard reset alone is NOT proof:
-            # require a distinct battle manager or both distinct character allocations,
-            # stable at zero rounds. The old allocation can never start a new result.
+            # Direct rematches can reuse all three allocation addresses.
+            # Distinct allocation: retain the existing stable-zero proof.
+            # Reused allocation: require an observed stable zero followed by
+            # stable first-round progress, not a lone score reset/repeated KO.
             old,new=self.completed_key,s.battle_key
-            changed=(len(old)==len(new)==3 and all(type(v) is int and v>0 for v in (*old,*new))
-                     and (old[0]!=new[0] or (old[1]!=new[1] and old[2]!=new[2])))
-            fresh=changed and s.comm==self.identity[0] and s.mode!=5 and (s.left_win,s.right_win)==(0,0)
-            if not fresh:
+            valid_keys=len(old)==len(new)==3 and all(type(v) is int and v>0 for v in (*old,*new))
+            changed=valid_keys and (old[0]!=new[0] or (old[1]!=new[1] and old[2]!=new[2]))
+            names=(s.left_name,s.right_name)
+            valid_names=all(isinstance(n,str) and n.strip() and n.isprintable() and len(n)<=64 for n in names)
+            if not valid_keys or not valid_names or s.comm!=self.identity[0] or names!=self.identity[3:]:
+                return self.feed(None)
+            now=self.clock();key=(identity,new)
+            score=(s.left_win,s.right_win)
+            if score==(0,0) and s.mode!=5:
+                if self.replay_seen!=key or self.replay_progress is not None:
+                    self.replay_seen=key;self.replay_since=now;self.replay_zero=None
+                    self.replay_progress=self.replay_progress_since=None
+                if changed and now-self.replay_since>=max(.5,self.start_stable_seconds):
+                    proven_replay=True
+                elif now-self.replay_since>=2:
+                    self.replay_zero=key
+            elif self.replay_zero==key and score in ((1,0),(0,1)):
+                if self.replay_progress!=score:
+                    self.replay_progress=score;self.replay_progress_since=now
+                if now-self.replay_progress_since>=.5:
+                    proven_replay=True
+            else:
                 self.replay_seen=self.replay_since=None
-                return out
-            key=(identity,new)
-            if self.replay_seen!=key:
-                self.replay_seen=key;self.replay_since=self.clock()
-            if self.clock()-self.replay_since<max(.5,self.start_stable_seconds):return out
+                self.replay_zero=self.replay_progress=self.replay_progress_since=None
+            if not proven_replay:return out
             self.reset();self.ready=True;self.pre_role=s.comm
-            self.start_seen=identity;self.start_since=self.clock()-self.start_stable_seconds
+            self.start_seen=identity;self.start_since=now-self.start_stable_seconds-.001
         if not self.active:
             if not (self.ready and self.pre_role == s.comm and
-                    (s.left_win,s.right_win)==(0,0) and s.mode != 5):
+                    (proven_replay or ((s.left_win,s.right_win)==(0,0) and s.mode != 5))):
                 return out
             if self.start_identity:
                 names=(s.left_name,s.right_name) if s.comm==4 else (s.right_name,s.left_name)

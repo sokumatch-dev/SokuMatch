@@ -1,0 +1,170 @@
+SokuMatch v1.0.10 - Troubleshooting (English)
+=============================================
+Japanese: 困ったときは.txt | 简体中文: Troubleshooting.zh-CN.txt
+User guide: README.en.txt
+Website: https://sokumatch-official.vercel.app
+X: https://x.com/TenSokuMatch
+YouTube: https://www.youtube.com/@SokuMatch
+Official links are also available in tools/OPEN_SETUP.bat.
+
+Q. I cannot launch the game / a mod fails to load.
+A. Close Hisoutensoku and other launchers. Extract the entire latest ZIP into
+   an empty folder, and select your own working Hisoutensoku 1.10a th123.exe.
+   SokuMatch detects existing SWRSToys and other mods, and prioritizes its
+   bundled Giuroll to avoid duplicate loading. Unsupported proxy DLLs,
+   duplicate mods or invalid formats cause a safety stop.
+   Do not manually delete or overwrite DLL/INI files. First check if the
+   original game starts on its own. Use tools/OPEN_SETUP.bat for mod diagnosis.
+   With SWRSToys, tools/MOD_SAFE.bat excludes existing registered mods for
+   this launch only to help isolate problems.
+   With SokuModLoader, normal launch can temporarily disable missing, invalid
+   or known conflicting registrations after you confirm the displayed list.
+   Healthy registrations are retained. Original JSON/INI are backed up and
+   restored on exit. External edits are not overwritten automatically.
+   winmm.dll is not covered by this exclusion and must be checked separately.
+   Do not launch untrusted DLLs. This configuration check does not guarantee
+   in-game compatibility. If a compatibility environment is needed, ensure
+   enough disk space and do not delete the original game.
+
+Q. The bundled networking engine or additional overlay does not appear.
+A. Exit and restart the game, then go to the root of VS NETWORK.
+   Try windowed mode first, bring the game to the foreground and press F8
+   (toggles the overlay when available). F9 saves a diagnostic screenshot.
+   Check SWRSToys, AutoPunch and other hook mods in the mod diagnosis in
+   tools/OPEN_SETUP.bat. Do not load a second Giuroll alongside SokuMatch.
+   Do not begin Ranked Match if the overlay is missing.
+   Windowed/borderless display can remain visible after Alt+Tab. While minimized
+   or exclusive fullscreen loses its device, it may only reappear on recovery.
+   For direct number entry in Friend Match, enable NumLock and focus the game
+   and the code field. If profile selection appears necessary, share the latest
+   diagnostic-share.json with support.
+
+Q. How do I change the overlay language?
+A. Select Network Settings (通信設定) > Language (表示言語), then 日本語,
+   English or 简体中文. The choice takes effect immediately and is remembered
+   for the Windows user. Switch back using the same menu in the chosen language.
+   The game's own menus, launcher, published news text and player names do not
+   change. If the language cannot be saved, retry; if the problem persists,
+   contact support without changing Windows permissions.
+
+Q. Discord authentication failed.
+A. Enable automatic time settings and sync the PC clock; check the browser
+   for the authorization page. Run tools/DISCORD_LOGIN.bat to reauthenticate.
+   Never share Discord login information. A different account has different
+   stats; authorize the original Discord account to access previous stats.
+
+Q. Cannot match / version mismatch.
+A. Both players should exit the game and restart SokuMatch.exe. Check the
+   top-right version matches the latest release. Old versions cannot start
+   new searches or new rematches. In Friend Match, both must enter exactly
+   the same eight-digit code and start searching. Friend rooms do not appear
+   in public searches. Search may continue when no suitable opponent is
+   available or the Ping limit/avoid-repeat rule excludes them.
+   Unavailable waiting counts indicate stale, failed or unavailable data,
+   not necessarily zero players.
+
+Q. Connection failed / Ping measurement failed.
+A. First try Force Relay, after ending the current match or cancelling search.
+   Confirm both clients are the same latest version. SokuMatch Ranked, Free
+   and Friend Match generally need no router port forwarding. UDP restrictions
+   or server outages can prevent connection. Cancel the connection and search
+   again instead of force-closing the game mid-connection.
+   SokuMatch relay is not applied to the game's original network mode.
+
+Q. Results did not appear / desync / freeze.
+A. Wait for both result confirmations and return to VS NETWORK after playing.
+   Results may be held or rating unchanged after interruption, desync or a
+   disagreement. v1.0.10 retries delivery only for the same ticket/game; a
+   prolonged outage or exit may leave a result unconfirmed. Do not repeatedly
+   submit or create a duplicate result.
+   During a series, one-sided start evidence no longer shortens the deadline
+   to 120 seconds. Missing paired start/result evidence or confirmations
+   cannot be rated. Report the time and game number if a freeze recurs. If you notice duplicate Tensokukan
+   records, stop playing and tell support the time and symptoms. Do not edit
+   or delete the Tensokukan database manually.
+   If the host remains waiting, press ESC until the original network menu.
+   Change the next route only after the current match processing completes
+   or search is cancelled.
+
+Q. I see "Update the server to S08" (サーバーをS08に更新してください).
+A. You may have launched a client older than or equal to v0.44.0. Do not
+   downgrade the server. Close all games, extract the latest version to a
+   separate folder and launch its SokuMatch.exe. If an old updater moved the
+   installation to a new versioned folder, use that new EXE next time.
+   Discord authentication on the same Windows user is retained. You can select
+   the game path again. There is no need to delete old folders or credentials.
+
+Q. Automatic update failed.
+A. Close all games, restart, and check the network and a writable install
+   location. You can obtain the latest ZIP through the official website and
+   extract it to a separate folder. Before removing the old folder, confirm
+   startup and authentication with the new one.
+   Do not delete hidden manifest.json / release-receipt.json files.
+   Follow the retry/exit prompt. userdata/update-status.json (stage) is useful
+   for diagnosis. The old version can check updates, but online play requires
+   the current version. Completed/reported interruptions can remain recorded;
+   unsettled matches can block updates. Do not delete the records manually.
+   In-place update runs after exit and attempts rollback on failure.
+   On power loss/interruption, preserve the old/new folders and
+   .sokumatch-backup-* in the same parent folder. Contact support; temporary
+   update directories may remain in the OS temporary area.
+   A successful update removes verified rollback directories, but preserves
+   those containing changed or unknown files. Review before manual cleanup.
+
+SWRSToys compatibility direct launch and recovery
+If neither bundled Giuroll nor SokuMatch loads, close the game and restart the
+same SokuMatch.exe. On the next start the original SWRSToys INI may be backed
+up and temporarily switched, with restoration on exit or next startup.
+If needed, use tools/OPEN_SETUP.bat and select SWRSToys compatibility direct
+launch (temporary original INI switch; restore on exit).
+No game copy is made in this mode, and existing mod DLLs are not overwritten.
+Do not run ordinary th123.exe or another SokuMatch version during the temporary
+switch. Do not edit/delete the original INI, backup or lock.
+After a crash, exit the game completely and restart from the same SokuMatch
+folder. If external edits or damaged backups are detected, recovery stops;
+retain the backups and seek support. Supply diagnostic-share.json,
+module-check.json and startup-probe.json from the relevant session if requested.
+
+If an "external modification" error appears, close Hisoutensoku, SokuMatch and
+all related mod setup tools. The recovery prompt restores the original INI
+and saves the changed and original versions locally. Choosing No stops without
+restoration. The changed settings are not automatically merged.
+If an old client cannot update because of this, extract the latest ZIP to an
+empty folder and run tools/Repair-SWRSToys.bat. Select the old SokuMatch.exe,
+confirm recovery and then launch the old client to update.
+Backups are in the old userdata/sessions/direct-… directory. Do not publish
+INI files or credentials; never delete locks/backups to bypass safety stops.
+
+SokuModLoader startup failure / settings recovery
+If a corresponding loader cannot be identified or its JSON is invalid, the
+tool will not fall back automatically to legacy INI mode. Do not delete
+existing d3d9.dll or ModLoaderSettings.json.
+If SokuMatch-ModLoader.lock remains, recovery uses records from the original
+SokuMatch installation's userdata/sessions. It checks original JSON/INI and
+changed settings and requests approval for external changes. Never delete this
+lock manually.
+If currentModule.txt or modImportList.txt already exists, inspect those in
+the original mod environment; SokuMatch does not forcibly reset them.
+
+SECURITY SOFTWARE WARNINGS
+SokuMatch loads game mods and may trigger security software detection. Not
+every detection is necessarily a false positive. Download from the official
+website and verify the published SHA-256; scan with current security software:
+Get-FileHash -Algorithm SHA256 -LiteralPath "SokuMatch-Windows-v1.0.10.zip"
+If the hash differs, detection is unfamiliar, or safety cannot be verified,
+do not launch. Contact official X by DM with detection, product and version.
+Only after confirmation of a false positive may a file-specific exception be
+necessary, using the product's official procedure. Never turn off protective
+features or exclude an entire drive/game folder. Remove unused exceptions.
+Microsoft Defender review: https://www.microsoft.com/wdsi/filesubmission
+
+SHARING DIAGNOSTICS SAFELY
+Use Diagnostics > Save shareable diagnostics in the overlay or check startup
+diagnostics in tools/OPEN_SETUP.bat. Send only the relevant session's
+diagnostic-share.json (if generated) and the necessary portions of
+observation.jsonl or menu-status.txt. Review file contents for personal names
+and local PC paths before sending. Never share invite/authentication JSON,
+Discord tokens, private keys, or the entire userdata directory.
+If a connection fails, both players' latest sanitized diagnostics can help.
+The shareable diagnostic JSON includes route decisions and per-route UDP
+send/receive counters and excludes IP, authentication and game data.

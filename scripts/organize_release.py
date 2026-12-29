@@ -3,7 +3,14 @@ from pathlib import Path
 import sys
 src=Path(__file__).resolve().parents[1]
 dist=Path(sys.argv[1]).resolve(strict=True)
-for source,dest in (("USER_GUIDE.txt","README.txt"),("TROUBLESHOOTING.txt","困ったときは.txt")):
+for source,dest in (
+    ("USER_GUIDE.txt","README.txt"),
+    ("USER_GUIDE.en.txt","README.en.txt"),
+    ("USER_GUIDE.zh-CN.txt","README.zh-CN.txt"),
+    ("TROUBLESHOOTING.txt","困ったときは.txt"),
+    ("TROUBLESHOOTING.en.txt","Troubleshooting.en.txt"),
+    ("TROUBLESHOOTING.zh-CN.txt","Troubleshooting.zh-CN.txt"),
+):
     (dist/dest).write_text((src/"docs"/source).read_text(encoding="utf-8"),encoding="utf-8-sig")
 tools=dist/"tools";tools.mkdir(exist_ok=True)
 for filename,flags in (("OPEN_SETUP.bat","--setup"),("MOD_SAFE.bat","--setup --mod-safe"),("STOCK_GIUROLL.bat","--stock-giuroll"),("DISCORD_LOGIN.bat","--discord-login"),("Repair-SWRSToys.bat","--repair-swrstoys")):

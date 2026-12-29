@@ -4,6 +4,8 @@ import hashlib,json,struct,zipfile,argparse,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from sokurank.standalone import GIUROLL_SHA256
 from sokurank import __version__
+GUIDE_FILES=("README.txt","README.en.txt","README.zh-CN.txt",
+             "困ったときは.txt","Troubleshooting.en.txt","Troubleshooting.zh-CN.txt")
 def sha256(p):
     with Path(p).open("rb") as f:
         h=hashlib.sha256()
@@ -27,12 +29,12 @@ def package(dist,out,giuroll_digest=GIUROLL_SHA256,*,strict=True):
     vendor=dist/"_internal"/"vendor"/"giuroll"
     if not vendor.exists():vendor=dist/"vendor"/"giuroll"
     if sha256(vendor/"giuroll.dll")!=giuroll_digest or pe_machine(vendor/"giuroll.dll")!=0x14c:raise ValueError("Giuroll validation failed")
-    for p in (vendor/"giuroll-default.ini",dist/"README.txt",dist/"困ったときは.txt",dist/"licenses"/"TENSOKUKAN_LICENSE.txt",dist/"licenses"/"INGAMEHOSTLIST_LICENSE.txt",dist/"licenses"/"LICENSE-giuroll.txt",dist/"licenses"/"SOKULIB_LICENSE.txt"):
+    for p in (vendor/"giuroll-default.ini",*(dist/name for name in GUIDE_FILES),dist/"licenses"/"TENSOKUKAN_LICENSE.txt",dist/"licenses"/"INGAMEHOSTLIST_LICENSE.txt",dist/"licenses"/"LICENSE-giuroll.txt",dist/"licenses"/"SOKULIB_LICENSE.txt"):
         if not p.is_file():raise ValueError("missing distribution file: "+p.name)
     if strict:
         for name in ("OPEN_SETUP.bat","MOD_SAFE.bat","DISCORD_LOGIN.bat","Repair-SWRSToys.bat"):
             if not (dist/"tools"/name).is_file():raise ValueError("missing troubleshooting tool: "+name)
-        if {x.name for x in dist.iterdir() if x.is_file()}!={"SokuMatch.exe","README.txt","困ったときは.txt"}:
+        if {x.name for x in dist.iterdir() if x.is_file()}!={"SokuMatch.exe",*GUIDE_FILES}:
             raise ValueError("unexpected user-facing root files")
         from sokurank.buildcheck import verify_native
         verify_native(dist/"build",vendor)
@@ -51,7 +53,8 @@ def package(dist,out,giuroll_digest=GIUROLL_SHA256,*,strict=True):
     out.parent.mkdir(parents=True,exist_ok=True)
     if out.exists():raise FileExistsError("remove previous ZIP explicitly")
     with zipfile.ZipFile(out,"x",zipfile.ZIP_DEFLATED,compresslevel=6) as z:
-        for item in sorted(files,key=lambda i: ({"SokuMatch.exe":0,"README.txt":1,"困ったときは.txt":2}.get(i["path"],3),i["path"])):z.write(dist/item["path"],item["path"])
+        order={name:i for i,name in enumerate(("SokuMatch.exe",*GUIDE_FILES))}
+        for item in sorted(files,key=lambda i: (order.get(i["path"],len(order)),i["path"])):z.write(dist/item["path"],item["path"])
         z.write(manifest,"manifest.json")
     with zipfile.ZipFile(out) as z:
         bad=z.testzip()

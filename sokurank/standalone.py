@@ -63,7 +63,7 @@ def prepare_session(game, destination, settings, proxy, *, swrstoys=False, modul
 # Only these app-owned files survive in the IPC directory between runs.
 PREVIOUS_PROXY_SHA="86a0e71a12ff5133d0f527382903ff7d83d4470124ca9faf562138aee31b3552"
 RUNTIME_KEEP={"giuroll.dll","giuroll.ini","license-giuroll.txt","swrstoys-session.json"}
-ROOT_LOGS=("observation.jsonl","observation-error.txt","startup-probe.json","compatibility-check.json","module-check.json")
+ROOT_LOGS=("observation.jsonl","battle-transitions.jsonl","observation-error.txt","startup-probe.json","compatibility-check.json","module-check.json")
 def _archive_runtime_logs(runtime,old):
     """Resumable, same-volume moves. No game data or executable is archived.
     Keep the ended state in runtime until the next begin_session overwrites it.

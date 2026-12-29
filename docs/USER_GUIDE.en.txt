@@ -1,0 +1,189 @@
+SokuMatch v1.0.10 - User Guide (English)
+========================================
+Japanese: README.txt | 简体中文: README.zh-CN.txt
+Troubleshooting: Troubleshooting.en.txt
+
+Official news and support
+Website: https://sokumatch-official.vercel.app
+X: https://x.com/TenSokuMatch
+YouTube: https://www.youtube.com/@SokuMatch
+These links are also available from tools/OPEN_SETUP.bat.
+
+SokuMatch is an unofficial matchmaking extension for Touhou Hisoutensoku
+(version 1.10a), provided free of charge. The game itself is not included.
+
+SECURITY SOFTWARE WARNINGS
+SokuMatch loads mods into the game, so some security products may flag or
+quarantine it. Not every detection is necessarily a false positive.
+Download the ZIP from the official website, compare its published SHA-256
+and scan it with up-to-date security software. In Windows PowerShell:
+Get-FileHash -Algorithm SHA256 -LiteralPath "SokuMatch-Windows-v1.0.10.zip"
+
+If the hash differs, a detection is unfamiliar or safety cannot be verified,
+do not launch it. Send the detection name, security product and version by
+DM to the official X account. Only after a detection is confirmed to be a
+false positive may a file-specific exception be necessary; follow the
+security product's official instructions. Never disable protection entirely
+or exclude an entire drive or game folder. Remove exceptions when no longer
+needed.
+Microsoft Defender review: https://www.microsoft.com/wdsi/filesubmission
+
+1. GETTING STARTED
+1) Extract the entire ZIP to a new, empty folder. Do not run it from the ZIP.
+2) Double-click SokuMatch.exe. On first launch, select your own valid
+   th123.exe (Hisoutensoku 1.10a).
+3) If Discord opens an authorization page, authorize with your own account.
+   Never share Discord credentials or tokens.
+4) After authorization, the game opens. Enter VS NETWORK. The SokuMatch
+   overlay shows its version at the top right and controls/news at the bottom.
+   F8 toggles the additional overlay when available.
+The game path is remembered and installed mods are detected automatically on
+later launches. Use a trusted game and mod installation.
+
+SokuMatch does not modify the game executable or existing mod DLLs.
+SWRSToys compatibility mode backs up and temporarily switches the original INI,
+then restores it on exit or the next launch. It does not create a game copy.
+
+Language: Network Settings > Language > 日本語 / English / 简体中文
+The overlay changes immediately and remembers your selection per Windows user.
+The original game, launcher, published news text and player names are unchanged.
+
+2. RANKED MATCH
+Select Ranked Match > Find opponent. Check Ping/connection quality; connection
+starts after both players accept. Rating changes only after both players'
+results and confirmations agree. Each game in a series is settled separately.
+Interrupted, desynced or unresolved games may not change rating.
+Opponent names are hidden during matchmaking and appear in history after matching.
+
+3. FREE MATCH
+Search and accept as in Ranked Match, without changing rating. Ranked and
+free results are counted separately.
+
+4. FRIEND MATCH (CODE)
+Both players need the same latest version and Discord authentication.
+1) Select Free Match > Friend Match (Code).
+2) One player selects Generate code to create an eight-digit code.
+3) The other enters the same code. Left/right selects a digit, A increments it,
+   up/down moves between rows. The number row or numpad (NumLock on) can enter
+   digits directly; focus advances to the last digit and stops there.
+4) Both select Search with this code and check/accept the connection.
+Only matching codes are paired. Rating does not change. Port forwarding and
+AutoPunch are generally unnecessary; the P2P/relay preference applies.
+The code is a shared phrase, not a strong authentication password. Share it
+only with intended players and generate a new code each time.
+Friend rooms do not enter public Free Match search. Avoid-repeat matching
+does not apply to friend matches or explicit rematches. To search for another
+opponent in the same room, keep the same code. Cancel search or end the match
+and return to the normal menu to leave. For players without SokuMatch, use the
+original network menu and traditional connection method.
+
+5. NETWORK SETTINGS
+Defaults: Delay 2F, Max rollback 2F, Auto target 1F, Auto delay OFF.
+Saved settings are kept.
+Allow P2P is the default for new users. Before search a brief UDP 10800
+reachability check is made. If both allow P2P and at least one is reachable,
+the reachable player is preferred as host and direct connection is attempted.
+When neither is verified reachable, direct testing fails, or either requires
+relay, the VPS relay is used. Ports and UPnP are not opened automatically.
+
+Since v1.0.5, pre-acceptance quality measurement uses relay. The peer IP is
+shared only after both accept and allow P2P. If direct quality is poor, relay
+is retained. To avoid IP sharing, select Force Relay before searching. Users
+who previously selected forced relay can switch to Allow P2P in settings.
+
+Change Delay, Max rollback, Auto target and route only after ending matches
+and searches. Giuroll's standard in-battle 9/0 delay controls are not banned,
+but their use with SokuMatch has not been verified; if unstable, adjust before
+the next match. Avoid repeat match ON excludes the last opponent from a new
+public search, not explicit rematches or friend matches. Adjust Ping limit
+in Login / Route settings.
+
+6. STATS AND ACCOUNT
+Rankings, Match History and Character Stats (your character and matchups)
+are available. Results belong to your Discord account. Reauthorizing with the
+same account restores access to those stats when moving PCs. Your game profile
+name may change freely. Authentication and restart are available in Network
+Settings. Switch Discord accounts only if intended.
+
+7. ORIGINAL NETWORK MENU
+Select Original Network Menu to return to the game's original host/client
+connection interface. SokuMatch relay is not automatically applied there.
+Friend Match is usually port-forwarding-free if both use SokuMatch.
+Traditional networking may require your previous network/mod setup.
+
+8. UPDATES
+At startup SokuMatch checks the VPS update feed, verifies and stages the ZIP,
+then updates the existing folder. It does not update during game/match play.
+Restart to update; older versions cannot match with the required newest
+version. userdata is retained. Do not force a downgrade to play.
+Successful updates remove verified temporary rollback folders; files modified
+by the user, links or unknown files can prevent cleanup. Failed updates attempt
+to restore the previous version. Do not delete an interrupted update's backup.
+
+9. FILES
+SokuMatch.exe - normal launch
+README.txt / README.en.txt / README.zh-CN.txt - user guides
+困ったときは.txt / Troubleshooting.en.txt / Troubleshooting.zh-CN.txt - help
+userdata - created on first launch, settings and diagnostic logs (results are
+           managed by the server)
+tools - setup, safe launch, reauthentication and recovery tools
+_internal / build / licenses - required runtime files and licenses
+manifest.json and other integrity files may be hidden by Windows after launch.
+Keep the whole folder together; do not move only the EXE.
+
+10. PRIVACY, TERMS AND ACCOUNT DELETION
+Exit the game and run tools/OPEN_SETUP.bat to view the Privacy Policy and Terms
+of Use or select account deletion. Both documents must be accepted before
+online use; a changed version/content requires consent again.
+Deletion requires Discord reauthentication and final confirmation. New
+searches are disabled during maintenance. The original policy/terms remain
+in their existing language. Questions: DM the official X account.
+
+11. RECOVERY AND COMPATIBILITY
+SWRSToys: if its original INI cannot be used normally, the next start may
+select compatibility direct launch. If external changes are detected, close
+every game, SokuMatch and mod configuration tool. The recovery prompt restores
+the original INI and preserves both original and changed INIs in the local
+session. Choosing No stops without restoration; changed settings are not merged.
+If an old client's auto-update is blocked, extract the latest ZIP to a new
+folder, run tools/Repair-SWRSToys.bat, select the old SokuMatch.exe, complete
+recovery, then launch the old client for its update. Local backups are in
+userdata/sessions/direct-… of the old client. Never publish INIs or credentials.
+Missing/tampered backups or ownership mismatches stop recovery. Do not manually
+delete locks or backups.
+
+SokuModLoader: a recognized loader and ModLoaderSettings.json use the dedicated
+JSON method. JSON/INI are backed up locally; SokuMatch DLL registration is
+temporary. Existing enabled/disabled states are kept; existing Giuroll and
+selected conflicting entries are excluded only for this session. MOD_SAFE
+temporarily disables existing mods. Close the game and mod configuration tools
+before launch. Changes made during play may require recovery confirmation.
+If recovery fails, preserve settings, locks and backups and contact support.
+Unprocessed mod imports/crash records can stop launch rather than be modified.
+This configuration check is not a guarantee of in-game compatibility.
+
+12. CURRENT FEATURES (v1.0.9 / v1.0.10)
+- Ranked and free public waiting counts appear in the main/search screens.
+  Counts include your own waiting client on the same distributed version with
+  activity within 15 seconds. They exclude friend rooms, matched players and
+  games in progress; they do not guarantee a suitable opponent.
+- Counts update during search polling or every 5 seconds when not searching.
+  Stale, disconnected, failed or unsupported data appears as Unavailable.
+- When matching succeeds, Windows plays one notification sound (subject to
+  system sound settings) and flashes the game taskbar button if another app
+  is foreground. The game shows the match too. No auto-accept or forced focus.
+- Result delivery retries only the same ticket and game after network loss;
+  already stored results are reconciled without resending. Rating is applied
+  only when both results and confirmations agree. Results are not resent after
+  game exit or to a different game. Long outages or exit can leave a game unsettled.
+- Ranked search shows rating, wins/losses and win rate; elapsed search time is
+  shown as minutes:seconds. Between games the last settled result and rating
+  change are shown; unsettled games are not presented as final.
+- Returning from search, entering Diagnostics or switching to the original
+  menu with F8 stops search/auto-search, but does not forcibly cancel a match
+  whose connection has already been committed. Alt+Tab does not cancel search.
+- Overlay display in windowed/borderless mode continues when inactive; it may
+  not draw while minimized or when exclusive fullscreen loses focus/device.
+  Controls work only while the game is active.
+
+For more help, read Troubleshooting.en.txt.

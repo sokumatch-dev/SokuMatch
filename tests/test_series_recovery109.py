@@ -40,6 +40,38 @@ class ReplayObservation(unittest.TestCase):
         for _ in range(30):self.assertEqual(o.feed(s),[])
         for _ in range(30):self.assertEqual(o.feed(ko),[])
         self.assertEqual(len([e for e in o.events if e["event"]=="result_candidate"]),1)
+    def test_reused_allocation_requires_stable_zero_and_first_round(self):
+        for scene,comm,pre in ((13,4,8),(14,5,9)):
+            t=[0.]
+            o=Observer(clock=lambda:t[0],continuous_replay=True,start_identity="observed",
+                       start_stable_seconds=.15,ko_stable_seconds=.6,dedup_window_seconds=12)
+            def feed(sample,n=1):
+                for _ in range(n):t[0]+=.05;o.feed(sample)
+            s=Sample(scene,comm,0,6,2,0,0,"A","B",(100,200,300))
+            ko=replace(s,mode=5,left_win=2)
+            feed(Sample(pre,comm));feed(s,24);feed(ko,20)
+            # A long transient sampling gap and a temporary invalid state
+            # cannot erase the completed-game anchor.
+            feed(None,60);feed(replace(s,left_id=-1))
+            feed(s,60);feed(ko,20)
+            self.assertEqual(len([e for e in o.events if e["event"]=="result_candidate"]),1)
+            # Real-looking replay with reused addresses: stable zero and a
+            # separately observed first round before the final KO.
+            feed(s,60);feed(replace(s,left_win=1),20);feed(ko,20)
+            starts=[e for e in o.events if e["event"]=="game_observed"]
+            results=[e for e in o.events if e["event"]=="result_candidate"]
+            self.assertEqual(len(starts),2);self.assertEqual(len(results),2)
+            self.assertNotEqual(starts[0]["game_id"],starts[1]["game_id"])
+            self.assertEqual(starts[1]["game_id"],results[1]["game_id"])
+    def test_changed_allocation_after_invalid_transition(self):
+        t=[0.]
+        o=Observer(clock=lambda:t[0],continuous_replay=True,start_identity="observed",start_stable_seconds=.15)
+        def feed(s,n=1):
+            for _ in range(n):t[0]+=.05;o.feed(s)
+        s=Sample(13,4,0,6,2,0,0,"A","B",(100,200,300))
+        feed(Sample(8,4));feed(s,10);feed(replace(s,mode=5,left_win=2),10)
+        feed(None,60);feed(Sample(12,4));feed(replace(s,battle_key=(101,201,301)),20)
+        self.assertEqual(len([e for e in o.events if e["event"]=="game_observed"]),2)
     def test_no_initial_battle_without_pre(self):
         o=Observer(continuous_replay=True)
         s=Sample(13,4,0,6,2,0,0,"A","B",(100,200,300))

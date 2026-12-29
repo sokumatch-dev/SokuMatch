@@ -140,9 +140,10 @@ class LanLobby(IntegrationLobby):
             if index is not None:
                 self.db.execute("INSERT OR IGNORE INTO series_members VALUES(?,?)",(mid,r))
             rows=[json.loads(x["evidence"]) for x in self.db.execute("SELECT evidence FROM battle_starts WHERE match_id=?",(mid,))]
-            if len(rows)==1 and self._index(mid)>0:
-                # One-sided start must not retain the old 30-minute series slot.
-                self.db.execute("UPDATE matches SET deadline=min(deadline,?) WHERE id=?",(now+120,mid))
+            # An established series has a fixed 30-minute budget from its last
+            # settlement. Never shorten it on a single next-game start:
+            # the other observer may lag while the native fight is in progress.
+            # Duplicate/one-sided reports cannot extend that budget.
             if len(rows)==2:
                 a,b=rows
                 if any(a[k]!=b[j] or a[j]!=b[k] for k,j in (("own_profile","opponent_profile"),("own_character","opponent_character"))):
@@ -232,8 +233,10 @@ class LanLobby(IntegrationLobby):
                 now=self.clock()
                 self.db.execute("INSERT INTO result_review VALUES(?,?)",(mid,now+RESULT_GRACE))
                 self.db.execute("UPDATE matches SET deadline=? WHERE id=?",(now+RESULT_CONFIRM_TTL,mid))
-            else:
+            elif not (self._index(mid)>0 and self._series(mid)):
                 self.db.execute("UPDATE matches SET deadline=min(deadline,?) WHERE id=?",(self.clock()+120,mid))
+            # Established series retain the existing bounded deadline for a
+            # single result; two matching results still enter normal review.
             return "playing"
     def _index(self,mid):
         return self.one("SELECT count(*) n FROM series_games WHERE parent=?",(mid,))["n"]
