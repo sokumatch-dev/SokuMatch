@@ -542,6 +542,8 @@ std::wstring match_status(){
     if(i.state==L"host_auto_wait")return L"ホスト待受を確認中";
     if(i.state==L"host_confirm")return L"ランチャーで待受確認";
     if(i.state==L"dispatching")return L"ゲームに接続指示中";
+    if((i.state==L"connected"||i.state==L"dispatched")&&i.message==L"observation_gap")return L"結果未検知・ネット対戦メニューへ戻る";
+    if(i.state==L"dispatched"&&i.message==L"awaiting_peer_candidate")return L"結果送信済み・相手の報告待ち";
     if(i.state==L"connected"){
         if(i.message==L"awaiting_native_return")return L"対戦終了後、ネット対戦メニューへ戻ってください";
         if(i.message==L"reviewing_result")return L"結果確認中  "+i.result_review_remaining+L"秒";
@@ -775,14 +777,14 @@ void draw_panel(HDC dc){
             auto elapsed=L"検索中  "+i.search_elapsed+L"秒";label(dc,14,76,306,100,elapsed.c_str(),pale);
             auto counts=i.friend_room.size()==8?std::wstring(L"フレンド待機人数は非公開"):L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
             label(dc,14,100,306,125,counts.c_str(),pale);
-        }else if(i.state==L"idle"||i.state==L"cancelled"||i.state==L"expired"){
+        }else if(i.state==L"idle"||i.state==L"cancelled"||i.state==L"expired"||(!same&&terminal_searchable(view()))){
             auto counts=L"公開待機: "+queue_count(panel.screen==Screen::Ranked?i.queue_ranked:i.queue_free);
             label(dc,14,86,306,112,counts.c_str(),pale);
 
         }else if(!same&&i.mode!=L"none"&&i.state!=L"idle"){
             label(dc,14,86,306,124,L"現在の対戦モードを確認してください",pale);
         }
-        auto status=match_status();
+        auto status=!same&&terminal_searchable(view())?std::wstring(L"次の対戦を検索できます"):match_status();
         if(i.rematch==L"waiting"&&same&&status_fresh())status=L"相手の再戦承認待ち";
         else if(i.rematch==L"restart"&&same&&status_fresh()&&i.state!=L"restart_required"&&i.state!=L"rearming")status=L"双方承認済み・再戦準備";
         label(dc,14,151,306,172,status.c_str(),i.terminal_reason==L"desync_reported"?RGB(255,190,110):pale);

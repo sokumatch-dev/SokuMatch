@@ -18,9 +18,11 @@ class Sample:
     right_win: int = -1
     left_name: str = ""
     right_name: str = ""
+    # Local-only battle allocation identity; never serialized into an event.
+    battle_key: tuple = ()
 
 class Observer:
-    def __init__(self, stable_samples=3, dedup_window_seconds=0, clock=time.monotonic, ko_stable_seconds=0,read_grace_seconds=0,start_identity=None,start_stable_seconds=0):
+    def __init__(self, stable_samples=3, dedup_window_seconds=0, clock=time.monotonic, ko_stable_seconds=0,read_grace_seconds=0,start_identity=None,start_stable_seconds=0,continuous_replay=False):
         if stable_samples < 2:
             raise ValueError("stable_samples >= 2")
         self.stable_samples = stable_samples
@@ -31,6 +33,7 @@ class Observer:
         self.ko_stable_seconds=ko_stable_seconds;self.read_grace_seconds=read_grace_seconds
         self.clock = clock
         self.start_identity=start_identity;self.start_stable_seconds=start_stable_seconds
+        self.continuous_replay=continuous_replay
         # Preserve the last KO notification across observed game boundaries.
         self.last_ko_notice = None
         self.events = []
@@ -47,6 +50,7 @@ class Observer:
         self.emitted = False
         self.ko_since=None;self.missing_since=None
         self.start_seen=None;self.start_since=None
+        self.completed_key=();self.replay_seen=None;self.replay_since=None
 
     def event(self, kind, **fields):
         result = dict(event=kind, observed_at=datetime.now(timezone.utc).isoformat(),
@@ -57,6 +61,12 @@ class Observer:
     def feed(self, s):
         out = []
         if s is None:
+            # A short sampling gap after a final KO must not itself create a new game.
+            if self.continuous_replay and self.active and self.emitted and self.completed_key:
+                self.replay_seen=self.replay_since=None
+                now=self.clock()
+                if self.missing_since is None:self.missing_since=now
+                if now-self.missing_since<2:return out
             if self.start_identity and self.ready and not self.active:
                 self.start_seen=None;self.start_since=None
                 now=self.clock()
@@ -81,7 +91,7 @@ class Observer:
                 or (s.comm,s.left_id,s.right_id,s.left_name,s.right_name)!=self.identity):
                 return self.feed(None)
         if self.missing_since is not None:
-            if self.clock()-self.missing_since>=self.read_grace_seconds:
+            if self.clock()-self.missing_since>=(2 if self.continuous_replay and self.emitted and self.completed_key else self.read_grace_seconds):
                 if self.active and not self.emitted:out.append(self.event("observation_aborted",reason="process_or_read_lost"))
                 self.reset()
             self.missing_since=None
@@ -112,6 +122,23 @@ class Observer:
             self.reset()
             return out
         identity = (s.comm,s.left_id,s.right_id,s.left_name,s.right_name)
+        if self.continuous_replay and self.active and self.emitted:
+            # Direct rematch can skip PRE. A scoreboard reset alone is NOT proof:
+            # require a distinct battle manager or both distinct character allocations,
+            # stable at zero rounds. The old allocation can never start a new result.
+            old,new=self.completed_key,s.battle_key
+            changed=(len(old)==len(new)==3 and all(type(v) is int and v>0 for v in (*old,*new))
+                     and (old[0]!=new[0] or (old[1]!=new[1] and old[2]!=new[2])))
+            fresh=changed and s.comm==self.identity[0] and s.mode!=5 and (s.left_win,s.right_win)==(0,0)
+            if not fresh:
+                self.replay_seen=self.replay_since=None
+                return out
+            key=(identity,new)
+            if self.replay_seen!=key:
+                self.replay_seen=key;self.replay_since=self.clock()
+            if self.clock()-self.replay_since<max(.5,self.start_stable_seconds):return out
+            self.reset();self.ready=True;self.pre_role=s.comm
+            self.start_seen=identity;self.start_since=self.clock()-self.start_stable_seconds
         if not self.active:
             if not (self.ready and self.pre_role == s.comm and
                     (s.left_win,s.right_win)==(0,0) and s.mode != 5):
@@ -153,6 +180,7 @@ class Observer:
             self.ko, self.count = key,1;self.ko_since=self.clock()
         if self.count >= self.stable_samples and self.clock()-self.ko_since>=self.ko_stable_seconds:
             self.emitted = True
+            self.completed_key=s.battle_key
             # Source normalizes host/client to self/opponent (p1/p2), not physical sides.
             if s.comm == 4:
                 own = (s.left_id,s.left_name,s.left_win)

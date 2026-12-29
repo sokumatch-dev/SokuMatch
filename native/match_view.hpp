@@ -22,6 +22,11 @@ inline bool route_preference_editable(const MatchUi& s){
     if(s.state==L"complete")return next_open(s.rematch);
     return !s.used&&(s.state==L"idle"||s.state==L"cancelled"||s.state==L"expired"||s.state==L"failed");
 }
+inline bool terminal_searchable(const MatchUi& s){
+    if(!s.rearm||s.recovered||s.auto_search)return false;
+    if(s.state==L"complete"||(s.state==L"disputed"&&(s.reason==L"desync_reported"||s.reason==L"game_interrupted")))return next_open(s.rematch);
+    return s.state==L"cancelled"||s.state==L"expired"||s.state==L"disputed";
+}
 inline bool search_screen(Screen screen){return screen==Screen::Ranked||screen==Screen::Free;}
 // One model for rendering, mouse hit-testing and keyboard/pad activation.
 inline std::vector<MatchButton> match_buttons(const MatchUi& s,Screen screen){
@@ -34,6 +39,10 @@ inline std::vector<MatchButton> match_buttons(const MatchUi& s,Screen screen){
     if(idle&&!s.used){
         add(Hit::DemoPrimary,L"対戦相手を検索",screen==Screen::Ranked?"start_ranked":"start_free");
         if(s.continuous&&s.state==L"idle")add(Hit::DemoExtra,s.auto_search?L"自動検索を停止":L"自動検索を有効化",s.auto_search?"auto_off":"auto_on");
+        return out;
+    }
+    if(s.mode!=mode&&terminal_searchable(s)){
+        add(Hit::DemoPrimary,L"対戦相手を検索",screen==Screen::Ranked?"start_ranked":"start_free");
         return out;
     }
     if(s.mode!=mode||s.mid==L"-"){
@@ -64,6 +73,7 @@ inline std::vector<MatchButton> match_buttons(const MatchUi& s,Screen screen){
 inline Screen active_match_screen(const MatchUi& s,Screen requested){
     if(!s.enabled||!s.fresh||(requested!=Screen::Ranked&&requested!=Screen::Free))return requested;
     if(!s.used&&(s.state==L"idle"||s.state==L"cancelled"||s.state==L"expired"||s.state==L"failed"))return requested;
+    if(terminal_searchable(s))return requested;
     if(s.mode==L"ranked")return Screen::Ranked;
     if(s.mode==L"free")return Screen::Free;
     return requested;

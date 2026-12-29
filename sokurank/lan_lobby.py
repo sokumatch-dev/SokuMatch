@@ -140,12 +140,16 @@ class LanLobby(IntegrationLobby):
             if index is not None:
                 self.db.execute("INSERT OR IGNORE INTO series_members VALUES(?,?)",(mid,r))
             rows=[json.loads(x["evidence"]) for x in self.db.execute("SELECT evidence FROM battle_starts WHERE match_id=?",(mid,))]
+            if len(rows)==1 and self._index(mid)>0:
+                # One-sided start must not retain the old 30-minute series slot.
+                self.db.execute("UPDATE matches SET deadline=min(deadline,?) WHERE id=?",(now+120,mid))
             if len(rows)==2:
                 a,b=rows
                 if any(a[k]!=b[j] or a[j]!=b[k] for k,j in (("own_profile","opponent_profile"),("own_character","opponent_character"))):
                     self._close(mid,"disputed","battle_identity_mismatch",now)
                 else:
-                    self.db.execute("UPDATE matches SET deadline=? WHERE id=?",(now+1800,mid))
+                    if not self.one("SELECT 1 FROM observed_candidates WHERE match_id=?",(mid,)):
+                        self.db.execute("UPDATE matches SET deadline=? WHERE id=?",(now+1800,mid))
                     self.db.execute("INSERT OR IGNORE INTO trial_start_times VALUES(?,?)",(mid,now))
     def abort_observed(self,token,mid,ev):
         with self.tx():
@@ -211,8 +215,13 @@ class LanLobby(IntegrationLobby):
                 return m["state"]
             if m["state"]!="playing":raise MatchError("closed match")
             starts=self.db.execute("SELECT role,evidence FROM battle_starts WHERE match_id=?",(mid,)).fetchall()
-            if len(starts)!=2:raise MatchError("both battle starts required")
-            start=json.loads(next(x["evidence"] for x in starts if x["role"]==r))
+            # Once a series is established, accept one role's immutable evidence
+            # independently. No result or rating can settle without both starts,
+            # mirrored candidates and both confirmations.
+            if len(starts)!=2 and not (self._index(mid)>0 and self._series(mid)):raise MatchError("both battle starts required")
+            row=next((x for x in starts if x["role"]==r),None)
+            if row is None:raise MatchError("own battle start required")
+            start=json.loads(row["evidence"])
             if any(start[k]!=result[k] for k in start):raise MatchError("candidate not bound to observed start")
             self.db.execute("INSERT INTO observed_candidates VALUES(?,?,?)",(mid,r,data))
             rows={x["role"]:json.loads(x["evidence"]) for x in self.db.execute("SELECT role,evidence FROM observed_candidates WHERE match_id=?",(mid,))}
@@ -241,6 +250,26 @@ class LanLobby(IntegrationLobby):
                 self._close(mid,"cancelled","series_end",now)
                 return "complete"
             return "playing"
+    def series_depart(self,token,mid,request_id,index):
+        """Ticket-bound native return. Release a departed series, never award a result."""
+        with self.tx():
+            now=self.clock();self._expire(now);m,l,r,t,_=self._context(token,mid)
+            if request_id!=t.request_id or not(l["host_ack"] and l["guest_ack"]) or type(index)!=int or index<0:
+                raise MatchError("invalid series departure")
+            if m["state"]!="playing" or index!=self._index(mid):return m["state"]
+            if index and not self._series(mid):raise MatchError("invalid series departure")
+            count=self.one("SELECT count(*) n FROM observed_candidates WHERE match_id=?",(mid,))["n"]
+            if count==2:return "playing" # preserve normal matching-candidate review and confirmations
+            if count or self.one("SELECT 1 FROM battle_starts WHERE match_id=?",(mid,)):
+                self.flag(mid,"game_interrupted_"+r,now)
+                self._close(mid,"disputed","game_interrupted",now)
+                return "disputed"
+            if index:
+                self.db.execute("INSERT OR IGNORE INTO series_returns VALUES(?,?,?)",(mid,index,r))
+                self._close(mid,"cancelled","series_end",now)
+                return "complete"
+            self._close(mid,"cancelled","test_stopped",now)
+            return "cancelled"
     def series_confirm(self,token,mid,request_id,index,gid):
         return self.confirm_result(token,mid,request_id,series=(index,gid))
     def confirm_result(self,token,mid,request_id,*,series=None):
@@ -432,7 +461,7 @@ class LanLobby(IntegrationLobby):
             d["result_protocol"]=2
             return d
 
-METHODS={"host_check":0,"join_network":5,"join_friend":1,"join_with_preferences":2,"series_confirm":4,"series_end":3,"join_v2":1,"rematch_resume_v2":0,"confirm_result":2,"report_game_exit":2,"rematch_depart":1,"report_giuroll_desync":2,"report_desync":2,"transport_ready":3,"route_reprobe":1,"route_preference":2,"route_accept":2,"route_probe":3,"route_report":2,"route_fallback":1,"profile":0,"poll":0,"cancel_queue":0,"details":1,"echo_ready":1,"submit_probe":2,"respond":2,"reserve":1,"native_ack":2,"host_observed":2,"abort":1,"stop":1,"candidate":2,"battle_start":2,"abort_observed":2,"rematch_vote":1,"rematch_cancel":1,"dashboard":0}
+METHODS={"host_check":0,"join_network":5,"join_friend":1,"join_with_preferences":2,"series_confirm":4,"series_end":3,"series_depart":3,"join_v2":1,"rematch_resume_v2":0,"confirm_result":2,"report_game_exit":2,"rematch_depart":1,"report_giuroll_desync":2,"report_desync":2,"transport_ready":3,"route_reprobe":1,"route_preference":2,"route_accept":2,"route_probe":3,"route_report":2,"route_fallback":1,"profile":0,"poll":0,"cancel_queue":0,"details":1,"echo_ready":1,"submit_probe":2,"respond":2,"reserve":1,"native_ack":2,"host_observed":2,"abort":1,"stop":1,"candidate":2,"battle_start":2,"abort_observed":2,"rematch_vote":1,"rematch_cancel":1,"dashboard":0}
 def make_server(folder,host,port,cert,key,*,lobby_class=LanLobby,internet=False,oauth=None,activity=None):
     if internet:
         import ipaddress
@@ -515,7 +544,7 @@ class ClientVersionMismatch(MatchError):pass
 class CoordinatorUnavailable(OSError):
     def __init__(self,method):
         super().__init__("coordinator unavailable")
-        self.retry_safe=method in ("series_confirm","series_end","details","poll","profile","dashboard","battle_start","candidate","confirm_result","reserve","native_ack","host_observed","report_game_exit","report_giuroll_desync","rematch_resume","rematch_resume_v2","transport_ready","route_preference","route_report","route_fallback","echo_ready","route_probe","route_reprobe")
+        self.retry_safe=method in ("series_confirm","series_end","series_depart","details","poll","profile","dashboard","battle_start","candidate","confirm_result","reserve","native_ack","host_observed","report_game_exit","report_giuroll_desync","rematch_resume","rematch_resume_v2","transport_ready","route_preference","route_report","route_fallback","echo_ready","route_probe","route_reprobe")
 class LanClient:
     def __init__(self,cfg):
         self.cfg=cfg;private_ipv4(cfg["server_ip"]);private_ipv4(cfg["local_ip"]);port_number(cfg["server_port"])
