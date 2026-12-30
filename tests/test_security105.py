@@ -3,13 +3,13 @@ from pathlib import Path
 from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
-from sokurank import public_release as p,updater
+from sokurank import __version__,public_release as p,updater
 from sokurank.inplace_update import cleanup_finished_helpers
 class SignedTests(unittest.TestCase):
  def setUp(self):
   self.key=Ed25519PrivateKey.generate()
   self.pub=base64.b64encode(self.key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)).decode()
-  self.m={"version":"1.0.10","channel":"experimental","file":"SokuMatch-Windows-EXPERIMENTAL-v1.0.10.zip","size":123,"sha256":"a"*64}
+  self.m={"version":__version__,"channel":"experimental","file":f"SokuMatch-Windows-EXPERIMENTAL-v{__version__}.zip","size":123,"sha256":"a"*64}
  def envelope(self,m):
   return {"manifest":m,"signature":base64.b64encode(self.key.sign(updater.canonical(m))).decode()}
  def test_valid(self):
