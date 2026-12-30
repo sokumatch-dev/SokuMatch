@@ -52,12 +52,18 @@ class Observer:
         self.start_seen=None;self.start_since=None
         self.completed_key=();self.replay_seen=None;self.replay_since=None
         self.replay_zero=None;self.replay_progress=None;self.replay_progress_since=None
+        self.replay_zero_duration=0.;self.replay_last=None;self.replay_gap_since=None
 
     def event(self, kind, **fields):
         result = dict(event=kind, observed_at=datetime.now(timezone.utc).isoformat(),
                       game_id=self.game_id, **fields)
         self.events.append(result)
         return result
+
+    def clear_replay_proof(self):
+        self.replay_seen=self.replay_since=None
+        self.replay_zero=self.replay_progress=self.replay_progress_since=None
+        self.replay_zero_duration=0.;self.replay_last=None;self.replay_gap_since=None
 
     def feed(self, s):
         out = []
@@ -66,8 +72,14 @@ class Observer:
             if self.continuous_replay and self.active and self.emitted:
                 # Keep a completed anchor through transitional reads. Never
                 # infer a new game from a read gap or a reset scoreboard alone.
-                self.replay_seen=self.replay_since=None
-                self.replay_zero=self.replay_progress=self.replay_progress_since=None
+                # Keep only accumulated valid zero samples across a brief
+                # read outage. No unseen time contributes to proof; a long
+                # or identity-changing outage invalidates it completely.
+                now=self.clock()
+                if self.replay_gap_since is None:self.replay_gap_since=now
+                if now-self.replay_gap_since>.25:self.clear_replay_proof()
+                self.replay_last=None
+                self.replay_progress=self.replay_progress_since=None
                 return out
             if self.start_identity and self.ready and not self.active:
                 self.start_seen=None;self.start_since=None
@@ -140,25 +152,34 @@ class Observer:
             names=(s.left_name,s.right_name)
             valid_names=all(isinstance(n,str) and n.strip() and n.isprintable() and len(n)<=64 for n in names)
             if not valid_keys or not valid_names or s.comm!=self.identity[0] or names!=self.identity[3:]:
-                return self.feed(None)
+                self.clear_replay_proof()
+                return out
             now=self.clock();key=(identity,new)
+            if self.replay_gap_since is not None and now-self.replay_gap_since>.25:self.clear_replay_proof()
+            self.replay_gap_since=None
             score=(s.left_win,s.right_win)
             if score==(0,0) and s.mode!=5:
                 if self.replay_seen!=key or self.replay_progress is not None:
-                    self.replay_seen=key;self.replay_since=now;self.replay_zero=None
-                    self.replay_progress=self.replay_progress_since=None
-                if changed and now-self.replay_since>=max(.5,self.start_stable_seconds):
+                    self.clear_replay_proof()
+                    self.replay_seen=key;self.replay_since=now
+                if self.replay_last is not None:
+                    elapsed=now-self.replay_last
+                    # Scheduler stalls are not observations either.
+                    if 0<=elapsed<=.25:self.replay_zero_duration+=elapsed
+                    else:self.replay_zero_duration=0.;self.replay_zero=None
+                self.replay_last=now
+                if changed and self.replay_zero_duration>=max(.5,self.start_stable_seconds):
                     proven_replay=True
-                elif now-self.replay_since>=2:
+                elif self.replay_zero_duration>=2:
                     self.replay_zero=key
             elif self.replay_zero==key and score in ((1,0),(0,1)):
+                self.replay_last=None
                 if self.replay_progress!=score:
                     self.replay_progress=score;self.replay_progress_since=now
                 if now-self.replay_progress_since>=.5:
                     proven_replay=True
             else:
-                self.replay_seen=self.replay_since=None
-                self.replay_zero=self.replay_progress=self.replay_progress_since=None
+                self.clear_replay_proof()
             if not proven_replay:return out
             self.reset();self.ready=True;self.pre_role=s.comm
             self.start_seen=identity;self.start_since=now-self.start_stable_seconds-.001

@@ -22,6 +22,16 @@ from .desync import read_signal
 from .recovery import write_json, report_scope
 from .recovery_resume import receipt, previous, reviewed, REASONS
 
+def require_ranked_environment(identity,required):
+    trial=identity.get("ranked_test_environment") is True
+    if trial!=bool(required):
+        raise MatchError("ranked test environment mismatch")
+    if trial:
+        from . import __version__
+        if identity.get("required_client_version")!=__version__:
+            raise ClientVersionMismatch("update test client or server")
+    return trial
+
 def initial_status(folder, *, failed=False, auth=None):
     """Presence of the status file prevents an accidental demo fallback."""
     d={"state":"failed" if failed else "checking_rematch","mode":"none","match_id":"-",
@@ -55,6 +65,7 @@ class Bridge:
                 self.lobby=InternetClient(config)
             else:self.lobby=LanClient(config)
             identity=self.lobby.profile(self.token)
+            self.ranked_test_environment=require_ranked_environment(identity,config.get("ranked_test_required",False))
             self.rank_stats=rank_fields(identity)
             if self.internet:self.queue_activity.observe(identity)
             self.friend_capable=self.internet and identity.get("friend_room_protocol")==1
@@ -201,6 +212,13 @@ class Bridge:
         if self.config.get("invite_reference"):
             values.update(auth_state="authenticated" if self.coordinator=="ready" else "reconnecting" if self.coordinator=="reconnecting" else "restart_required",
                           auth_profile=self.config["name"],force_relay=int(self.config["force_relay"]))
+        # Numeric-only delivery projection, no ticket, profile, IP or result body.
+        values.update(ranked_test_environment=int(bool(getattr(self,"ranked_test_environment",False))),
+                      series_index=getattr(self,"series_index",0),
+                      observed_start_sent=int(bool(getattr(self,"start_sent",False))),
+                      observed_candidate_sent=int(bool(getattr(self,"candidate_sent",False))),
+                      own_result_confirmed=int(bool(d.get("own_result_confirmed"))),
+                      ranked_return_pending=int(bool(d.get("ranked_return_pending"))))
         values["search_duration"]=f"{queued//60:02d}:{queued%60:02d}"
         if self.coordinator=="ready":
             self.rank_stats=rank_fields(d.get("rank_stats")) or getattr(self,"rank_stats",{})
@@ -391,8 +409,8 @@ class Bridge:
             # The server may have queued or paired us. Poll that state; never repeat join.
             exc.retry_safe=True;self.message="search_reconciling";raise
         except MatchError as exc:
-            if str(exc)!="maintenance":raise
-            self.auto_search=False;self.state="cancelled";self.message="maintenance";self.write_status()
+            if str(exc) not in ("maintenance","ranked_temporarily_closed"):raise
+            self.auto_search=False;self.state="cancelled";self.message=str(exc);self.write_status()
     def route_editable(self):
         # This is a preference for the NEXT match; never change a live tunnel.
         if self.auto_search:return False
@@ -587,6 +605,12 @@ class Bridge:
                 self.start_echo(self.details)
         if self.mid and self.state not in ("cancelled","expired","failed","complete","disputed") and (self.lan or self.state!="dispatched"):
             d=self.lobby.details(self.token,self.mid);self.details=d
+            if d.get("ranked_return_pending") and d["state"]=="playing":
+                self.auto_search=False
+                self.state="connected";self.message="ranked_set_finished_return"
+                if self.native_root_returned():
+                    self.lobby.series_depart(self.token,self.mid,self.ticket.request_id,d["series_index"])
+                self.write_status();return
             if self.tunnel and self.tunnel.stop.is_set() and self.fail_preflight_transport(d):return
             if self.internet and self.transport_pending and d["state"]=="offered":
                 self.start_echo(d)
@@ -890,6 +914,7 @@ def run_invited_bridge(folder,process,config,*,stop_event=None):
     claimed=folder/"integration-processing.txt"
     ref=config["invite_reference"]
     policy_path=config.get("match_policy_path")
+    ranked_test_required=config.get("ranked_test_required") is True
     renewal=None;attempts=0
     def active():return process.poll() is None and not (stop_event and stop_event.is_set())
     def wait():
@@ -899,6 +924,9 @@ def run_invited_bridge(folder,process,config,*,stop_event=None):
         initial_status(folder,auth={"auth_state":"authenticating","auth_profile":config["name"],"force_relay":int(config["force_relay"])})
         try:
             fresh=load_invite(ref)
+            if ranked_test_required:
+                from .signup import HOST,PORT,PIN
+                if (fresh["server_ip"],fresh["server_port"])==(HOST,PORT) or Path(fresh["ca_file"]).name=="online-ca-"+PIN+".pem":raise ValueError("production endpoint forbidden")
             from .recovery_vault import reconcile,save,identity
             if renewal and identity(fresh)!=renewal[0]:
                 raise ValueError("renewal invitation changed")
@@ -943,6 +971,7 @@ def run_invited_bridge(folder,process,config,*,stop_event=None):
                 wait()
             continue
         ready["invite_reference"]=ref
+        ready["ranked_test_required"]=ranked_test_required
         if policy_path is not None:ready["match_policy_path"]=policy_path
         discard_request(folder)
         if not active():return

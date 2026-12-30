@@ -19,7 +19,8 @@ from .shutdown import ExitDrain, write_shutdown_diagnostic
 
 # Frozen EXE can be moved with its package; user data lives alongside it.
 PACKAGE=Path(sys.executable).resolve().parent if getattr(sys,"frozen",False) else ROOT
-CONFIG=PACKAGE/"userdata"
+RANKED_TEST_MODE="--ranked-test" in sys.argv[1:]
+CONFIG=PACKAGE/("userdata-ranked-test" if RANKED_TEST_MODE else "userdata")
 SETTINGS=CONFIG/"network.json"
 GAME_PATH=CONFIG/"game.json"
 DISPLAY_PATH=CONFIG/"display.json"
@@ -232,7 +233,7 @@ class Launcher:
         if self.lan_error:self.status.set("Discordに再ログインしてください。")
         elif self.integration_config:self.status.set("オンライン登録済み: "+self.integration_config["name"])
         lan=ttk.Checkbutton(f,text="ネット対戦自動接続",variable=self.lan);lan.pack(anchor="w");self.controls.append(lan)
-        public=ttk.Button(f,text="Discordでログイン",command=self.join_online);public.pack(anchor="w");self.controls.append(public)
+        public=ttk.Button(f,text="限定テスト招待を選択" if RANKED_TEST_MODE else "Discordでログイン",command=self.join_online);public.pack(anchor="w");self.controls.append(public)
         self.host_ready_button=ttk.Button(f,text="ホスト待受を目視確認・相手の接続を許可",command=self.confirm_host_waiting)
         self.host_ready_button.pack(anchor="w");self.host_ready_button.state(["disabled"])
         self.rematch_button=ttk.Button(f,text="再戦を希望する",command=lambda:self.rematch_action("rematch"))
@@ -270,6 +271,8 @@ class Launcher:
             root.after(200,self.scan_recovery)
             if getattr(sys,"frozen",False) and (PACKAGE/"update-config.json").is_file():root.after(1500,lambda:self.check_updates())
     def delete_account(self):
+        if RANKED_TEST_MODE:
+            messagebox.showinfo("限定テスト","正式アカウントの操作はできません。");return
         from .discord_account import delete_account,prompt
         if self.process or self.update_busy or getattr(self,"auth_busy",False):
             prompt(self.root,"アカウント削除","ゲームと認証・更新を終了してから操作してください。",cancel=False);return
@@ -282,6 +285,25 @@ class Launcher:
             prompt(self.root,"削除確認",str(exc) if isinstance(exc,AccountError) else "削除を確認できません。通信を確認してください。",cancel=False)
         finally:self.auth_busy=False
     def join_online(self,force=True):
+        if RANKED_TEST_MODE:
+            from .internet_room import load_invite,parse_invite,remember_invite
+            from .lan_room import bounded
+            from .signup import HOST,PORT,PIN
+            try:
+                if force or not LAN_REFERENCE.is_file():
+                    selected=filedialog.askopenfilename(title="限定テスト招待JSON",filetypes=[("JSON","*.json")])
+                    if not selected:return False
+                    invite=parse_invite(bounded(Path(selected)))
+                    if invite["fingerprint"]==PIN or (invite["server_ip"],invite["server_port"])==(HOST,PORT):raise ValueError("正式接続先は禁止")
+                    if not messagebox.askyesno("限定テスト","正式レートとは別のテスト環境へ接続します。\n証明書指紋: "+invite["fingerprint"]+"\n管理者から受け取った指紋と一致しますか？",default="no"):return False
+                    CONFIG.mkdir(parents=True,exist_ok=True)
+                    remember_invite(LAN_REFERENCE,selected,invite["fingerprint"],allow_direct=False)
+                cfg=load_invite(LAN_REFERENCE)
+                if (cfg["server_ip"],cfg["server_port"])==(HOST,PORT) or Path(cfg["ca_file"]).name=="online-ca-"+PIN+".pem":raise ValueError("正式接続先は禁止")
+                self.integration_config=cfg;self.lan_error=False;self.lan.set(True);self.status.set("限定テスト専用（正式レートに反映しません）")
+                return True
+            except (OSError,ValueError,KeyError,TypeError):
+                messagebox.showerror("限定テスト","招待設定を検証できません。正式サーバーへは接続しません。");return False
         from .discord_account import connect,AccountError,prompt
         from .signup import SignupError
         if getattr(self,"auth_busy",False):return False
@@ -312,6 +334,8 @@ class Launcher:
         except (OSError,ValueError,TypeError,KeyError) as exc:
             messagebox.showerror("起動環境の復旧",str(exc))
             self.root.destroy();return
+        if RANKED_TEST_MODE:
+            self.direct_start();return
         self.update_busy=True
         q=queue.Queue()
         win=tk.Toplevel(self.root);win.title(f"SokuMatch v{display_version()}")
@@ -352,7 +376,7 @@ class Launcher:
         if retry:self.root.after(100,self.startup_update)
         else:self.root.destroy()
     def direct_start(self):
-        if self.lan_error and "--discord-login" not in sys.argv:
+        if self.lan_error and not RANKED_TEST_MODE and "--discord-login" not in sys.argv:
             messagebox.showerror("Discord","以前の設定が壊れています。SokuMatch.exe --discord-login で再認証してください。")
             self.root.destroy();return
         if not self.game.get():self.choose()
@@ -409,6 +433,7 @@ class Launcher:
             except (OSError,ValueError):messagebox.showwarning("診断保存","保存できませんでした。",parent=dlg)
         ttk.Button(dlg,text="診断JSONを保存",command=export).pack(anchor="e",padx=10,pady=8)
     def rollback_update(self):
+        if RANKED_TEST_MODE:return
         if self.update_busy or self.recovery_busy or self.process is not None:return
         from .updater import rollback_target
         try:
@@ -417,6 +442,7 @@ class Launcher:
                 subprocess.Popen([str(old/"SokuMatch.exe")],cwd=str(old));self.root.destroy()
         except (OSError,ValueError,TypeError,KeyError):messagebox.showerror("旧版","旧版の検証または起動に失敗しました。現在の版は変更されていません。")
     def check_updates(self,manual=False):
+        if RANKED_TEST_MODE:return
         from .public_release import startup
         import queue
         if self.update_busy or self.recovery_busy or self.process is not None:return
@@ -625,7 +651,8 @@ class Launcher:
         self.root.after(100,check)
     def launch(self):
         if getattr(self,"auth_busy",False) or self.update_busy or self.recovery_busy or self.finalizing or self.process is not None:return
-        if not self.direct and self.lan.get() and not self.join_online(False):return
+        if RANKED_TEST_MODE and not self.join_online(False):return
+        if not RANKED_TEST_MODE and not self.direct and self.lan.get() and not self.join_online(False):return
         if self.lan.get() and (self.lan_error or not self.integration_config):
             messagebox.showerror("試験モード","有効な試験設定を登録するか、試験モードを解除してください。");return
         try:
@@ -710,7 +737,7 @@ class Launcher:
             # Install the life-cycle callback immediately after Popen returns:
             # failures in later UI/worker initialization must not orphan the child.
             self.root.after(100,self.poll)
-            if self.lan.get():
+            if self.lan.get() and not RANKED_TEST_MODE:
                 from .public_release import refresh_announcements
                 threading.Thread(target=refresh_announcements,args=(dest/"sokurank",self.stop_workers),daemon=True).start()
             try:rec.mark_running(dest,self.process.pid)
@@ -722,7 +749,7 @@ class Launcher:
             if self.lan.get() and self.integration_config:
                 from .integration_bridge import run_bridge,run_invited_bridge
                 if "invite_reference" in self.integration_config:run_bridge=run_invited_bridge
-                self.bridge_thread=threading.Thread(target=run_bridge,args=(dest/"sokurank",self.process,{**self.integration_config,"match_policy_path":str(CONFIG/"match-policy.json")}),kwargs={"stop_event":self.stop_workers},daemon=True);self.bridge_thread.start()
+                self.bridge_thread=threading.Thread(target=run_bridge,args=(dest/"sokurank",self.process,{**self.integration_config,"match_policy_path":str(CONFIG/"match-policy.json"),"ranked_test_required":RANKED_TEST_MODE}),kwargs={"stop_event":self.stop_workers},daemon=True);self.bridge_thread.start()
             else:
                 from .match_demo import run_bridge
                 self.bridge_thread=threading.Thread(target=run_bridge,args=(dest/"sokurank",self.process),kwargs={"stop_event":self.stop_workers},daemon=True);self.bridge_thread.start()
@@ -883,7 +910,7 @@ class Launcher:
             if action=="maintenance_borderless" and self.windowresizer_active:
                 cancel("blocked");return
             status("dialog")
-            if action=="maintenance_invite":cancel("blocked");return
+            if action=="maintenance_invite" or (RANKED_TEST_MODE and action=="maintenance_logout"):cancel("blocked");return
             elif action=="maintenance_logout":
                 if not messagebox.askyesno("ログアウト","このPCからログアウトし、再起動後はデモモードにしますか？\nサーバーのアカウント・戦績は削除しません。",default="no"):
                     cancel("cancelled");return

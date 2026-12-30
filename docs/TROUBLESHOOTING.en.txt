@@ -168,3 +168,5 @@ Discord tokens, private keys, or the entire userdata directory.
 If a connection fails, both players' latest sanitized diagnostics can help.
 The shareable diagnostic JSON includes route decisions and per-route UDP
 send/receive counters and excludes IP, authentication and game data.
+
+V1.0.11 DEVELOPMENT CANDIDATE: A game with incomplete result reports does not affect rating. Return to the network menu before searching again. Save the shareable report under Connection Diagnostics; do not share raw logs or credentials.

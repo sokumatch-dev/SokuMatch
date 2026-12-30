@@ -26,7 +26,7 @@ class PackageTests(unittest.TestCase):
             missing=dist/"README.zh-CN.txt"; data=missing.read_bytes();missing.unlink()
             with self.assertRaisesRegex(ValueError,"missing distribution file"):package(dist,root/"missing.zip",giuroll_digest=digest,strict=False)
             missing.write_bytes(data)
-            (dist/"build"/"build-self-test.json").write_text(json.dumps({"schema":1,"version":"1.0.10","status":"pass","native_exports":True,"runtime_imports":True}),encoding="utf8")
+            (dist/"build"/"build-self-test.json").write_text(json.dumps({"schema":1,"version":"1.0.11","status":"pass","native_exports":True,"runtime_imports":True}),encoding="utf8")
             with patch("sokurank.buildcheck.verify_native"):
                 (dist/"unexpected.txt").write_text("not allowed")
                 with self.assertRaisesRegex(ValueError,"unexpected user-facing root"):package(dist,root/"unexpected.zip",giuroll_digest=digest)
@@ -36,7 +36,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(result,sha256(out))
             with zipfile.ZipFile(out) as z:
                 self.assertIn("SokuMatch.exe",z.namelist());manifest=json.loads(z.read("manifest.json"))
-                self.assertTrue(manifest["experimental"]);self.assertEqual(manifest["version"],"1.0.10")
+                self.assertTrue(manifest["experimental"]);self.assertEqual(manifest["version"],"1.0.11")
                 docs={x["path"]:x for x in manifest["files"] if x["path"] in GUIDE_FILES}
                 self.assertEqual(set(docs),set(GUIDE_FILES))
                 sources=("USER_GUIDE.txt","USER_GUIDE.en.txt","USER_GUIDE.zh-CN.txt",

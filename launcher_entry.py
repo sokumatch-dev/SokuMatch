@@ -21,7 +21,7 @@ if __name__ == "__main__":
         from sokurank.lan_host_gui import main
         main()
     else:
-        if getattr(sys,"frozen",False):
+        if getattr(sys,"frozen",False) and "--ranked-test" not in sys.argv[1:]:
             from sokurank.package_layout import hide_metadata
             from sokurank.inplace_update import cleanup_previous,cleanup_finished_helpers
             package=Path(sys.executable).resolve().parent

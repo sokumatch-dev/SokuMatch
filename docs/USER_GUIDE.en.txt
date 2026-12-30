@@ -187,3 +187,7 @@ This configuration check is not a guarantee of in-game compatibility.
   Controls work only while the game is active.
 
 For more help, read Troubleshooting.en.txt.
+
+V1.0.11 DEVELOPMENT CANDIDATE
+Public ranked matchmaking remains closed. Limited testing uses a separate environment.
+A set ends after two wins or three games. Return to the network menu after the set-finished message. Automatic menu return is not yet validated. You may leave between games; only confirmed results affect rating. Ranking shows the top 30 eligible players (at least ten games).

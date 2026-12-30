@@ -596,6 +596,7 @@ class LanClient:
                 try:problem=json.loads(raw)
                 except (ValueError,TypeError):problem={}
                 if problem.get("error")=="version_mismatch":raise ClientVersionMismatch("update required")
+            if resp.status==423 and json.loads(raw).get("error")=="ranked_temporarily_closed":raise MatchError("ranked_temporarily_closed")
             if resp.status==503 and json.loads(raw).get("error")=="maintenance":raise MatchError("maintenance")
             if resp.status>=500:raise CoordinatorUnavailable(name)
             if resp.status!=200 or len(raw)>65536:raise MatchError("LAN coordinator rejected request")

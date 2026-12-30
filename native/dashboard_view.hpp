@@ -14,7 +14,7 @@ inline std::wstring dash_prefix(const Panel& p){
 inline int dash_count(const StatusSnapshot& d,const Panel& p){
     auto s=dash_get(d,dash_prefix(p)+L"_count");
     if(s.empty()||s.size()>2||s.find_first_not_of(L"0123456789")!=std::wstring::npos)return 0;
-    return std::clamp(std::stoi(s),0,p.screen==Screen::Characters?20:24);
+    return std::clamp(std::stoi(s),0,p.screen==Screen::Characters?20:p.screen==Screen::Ranking?30:24);
 }
 // Three two-line rows fit between 136 and 254 (39px each).
 inline constexpr int dash_page_size=3;

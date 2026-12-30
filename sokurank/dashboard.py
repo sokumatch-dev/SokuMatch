@@ -34,7 +34,7 @@ def _render_rows(d,now,lang):
         for i,(a,b) in enumerate(items):
             rows[f"{prefix}{i}"]=a
             rows[f"{prefix}{i}_detail"]=b
-    put("rank",[(f'{i+1}. {p["name"]}  R{p["rating"]}',f'{record(p["wins"],p["losses"])} / {rate(p["wins"],p["losses"])}') for i,p in enumerate(d["ranking"][:24])])
+    put("rank",[(f'{i+1}. {p["name"]}  R{p["rating"]}',f'{record(p["wins"],p["losses"])} / {rate(p["wins"],p["losses"])}') for i,p in enumerate(d["ranking"][:30])])
     histories={"hist":[],"hist_rank":[],"hist_free":[]}
     for h in d["history"][:24]:
         if h["mode"] not in ("ranked","free"):continue

@@ -13,6 +13,8 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /Fo:"%STAGE%\\" /Fe:"%STAGE%\test_men
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /Fo:"%STAGE%\\" /Fe:"%STAGE%\test_status_snapshot.exe" native\test_status_snapshot.cpp || exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /Fo:"%STAGE%\\" /Fe:"%STAGE%\test_match_view.exe" native\test_match_view.cpp || exit /b 1
 "%STAGE%\test_match_view.exe" || exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /Fo:"%STAGE%\\" /Fe:"%STAGE%\test_ranked111.exe" native\test_ranked111.cpp || exit /b 1
+"%STAGE%\test_ranked111.exe" || exit /b 1
 "%STAGE%\test_status_snapshot.exe" || exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /LD /Fo:"%STAGE%\\" /Fe:"%STAGE%\d3d9.dll" native\d3d9.cpp native\overlay.cpp native\connect_adapter.cpp /link /DEF:native\d3d9.def user32.lib gdi32.lib /MACHINE:X86 || exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /LD /Fo:"%STAGE%\\" /Fe:"%STAGE%\SokuRankModule.dll" native\swrstoys_module.cpp native\overlay.cpp native\connect_adapter.cpp /link /DEF:native\swrstoys_module.def user32.lib gdi32.lib /MACHINE:X86 || exit /b 1

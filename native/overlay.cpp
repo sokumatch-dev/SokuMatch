@@ -232,7 +232,7 @@ void demo_action(Hit hit){
 }
 
 struct IntegrationStatus {
-    bool friend_capable=false;std::wstring friend_room,queue_ranked,queue_free;
+    bool friend_capable=false,ranked_test_environment=false;std::wstring friend_room,queue_ranked,queue_free;
     std::wstring rank_rating,rank_wins,rank_losses,rank_rate,settled_game,settled_result,settled_own,settled_peer,settled_delta,settled_rating,search_duration,delivery_pending;
     bool enabled=false,used=false,peer_accepted=false,continuous=false,auto_search=false,rearm_available=false,recovered=false;
     std::wstring avoid_repeat,auth_state,auth_profile,force_relay,notice,dashboard_status,auto_remaining,ping_limit,ping_policy,rank_window,detector,recovery,remaining,search_elapsed,approval_remaining,state,mode,mid,opponent,role,ping,jitter,loss,message,result,score_own,score_peer,rating_before,rating_after,rating_delta,rematch,route,transport,rec_delay,rec_rollback,quality,coordinator,updated_at,live_rtt,live_loss,recovery_count,last_issue,terminal_reason,candidate_count,result_confirmation_count,result_review_remaining,opponent_rating;
@@ -261,6 +261,7 @@ void refresh_integration(){
     if(!ok)return;
     auto read=[&](const wchar_t* k){auto i=snapshot.find(k);return i==snapshot.end()?std::wstring(L"-"):i->second;};
     integration.friend_capable=read(L"friend_capable")==L"1";integration.friend_room=read(L"friend_room");integration.avoid_repeat=read(L"avoid_repeat");integration.auth_state=read(L"auth_state");integration.auth_profile=read(L"auth_profile");integration.force_relay=read(L"force_relay");
+    integration.ranked_test_environment=read(L"ranked_test_environment")==L"1";
     integration.queue_ranked=read(L"queue_ranked");integration.queue_free=read(L"queue_free");
     integration.rank_rating=read(L"rank_rating");integration.rank_wins=read(L"rank_wins");integration.rank_losses=read(L"rank_losses");integration.rank_rate=read(L"rank_rate");
     integration.settled_game=read(L"settled_game");integration.settled_result=read(L"settled_result");integration.settled_own=read(L"settled_own");integration.settled_peer=read(L"settled_peer");integration.settled_delta=read(L"settled_delta");integration.settled_rating=read(L"settled_rating");integration.search_duration=read(L"search_duration");integration.delivery_pending=read(L"delivery_pending");
@@ -571,6 +572,9 @@ void paint_match_button(HDC dc,const MatchButton& b){
 std::wstring match_status(){
     auto& i=integration;
     if(!integration_read_ok)return tr(L"通信情報を再読込中…");
+    if(i.message==L"ranked_temporarily_closed")return tr(L"ランクマッチは一時閉鎖中");
+    if(i.message==L"ranked_set_finished_return")return tr(L"セット終了・メニューへ戻ってください");
+    if(i.state==L"disputed"&&i.terminal_reason==L"peer_result_missing")return tr(L"結果報告不足・レート変動なし");
     if(i.message==L"maintenance")return tr(L"メンテナンス中・新規対戦停止");
     if(i.message==L"version_mismatch")return tr(L"バージョン不一致・再起動して更新");
     if(i.auth_state==L"retry_available")return tr(L"認証失敗：通信設定から再試行");
@@ -772,7 +776,7 @@ void draw_panel(HDC dc){
     } else if((panel.screen==Screen::Ranking||panel.screen==Screen::History||panel.screen==Screen::Characters)&&
         (integration.enabled||panel.screen==Screen::Characters)){
         const auto& d=dashboard_snapshot();
-        const auto title=panel.screen==Screen::Ranking?tr(L"ランキング"):panel.screen==Screen::History?tr(L"対戦履歴"):tr(L"キャラクター別戦績");
+        const auto title=integration.ranked_test_environment?tr(L"限定テスト戦績"):panel.screen==Screen::Ranking?tr(L"ランキング"):panel.screen==Screen::History?tr(L"対戦履歴"):tr(L"キャラクター別戦績");
         label(dc,14,44,306,64,title,RGB(223,195,137));
         auto summary=dash_get(d,L"summary");
         auto detail=dash_get(d,L"summary_detail");
@@ -819,7 +823,7 @@ void draw_panel(HDC dc){
     } else if(integration.enabled&&(panel.screen==Screen::Ranked||panel.screen==Screen::Free)){
         auto& i=integration;
         const auto pale=RGB(192,189,174);
-        auto title=panel.screen==Screen::Ranked?std::wstring(tr(L"ランクマッチ")):i.friend_room.size()==8&&i.state!=L"idle"?tr(L"フレンド対戦 ")+i.friend_room:std::wstring(tr(L"フリーマッチ"));
+        auto title=panel.screen==Screen::Ranked?std::wstring(tr(i.ranked_test_environment?L"限定テスト・ランク":L"ランクマッチ")):i.friend_room.size()==8&&i.state!=L"idle"?tr(L"フレンド対戦 ")+i.friend_room:std::wstring(tr(L"フリーマッチ"));
         label(dc,14,48,306,76,title.c_str(),RGB(223,195,137));
         const bool same=i.mode==(panel.screen==Screen::Ranked?L"ranked":L"free");
         if(same&&(i.state==L"complete"||i.state==L"rearming")&&i.result!=L"-"){
@@ -972,6 +976,10 @@ void draw_hud(HDC dc){
         fill(dc,0,0,320,48,RGB(85,42,23));
         first=i.recovery==L"reporting"?tr(L"同期ズレ疑い・確認中"):tr(L"同期ズレ・結果保留");
         second=tr(L"ネットワーク画面へ戻る / ランチャー");
+    }
+    if(i.message==L"ranked_set_finished_return"&&status_fresh()){
+        first=tr(L"セット終了");
+        second=tr(L"メニューへ戻ってください");
     }
     label(dc,6,0,314,24,first.c_str());label(dc,6,24,314,48,second.c_str(),RGB(167,203,230));
 }
