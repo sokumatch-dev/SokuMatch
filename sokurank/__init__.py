@@ -1,5 +1,5 @@
 """SokuMatch client. Protocol identifiers remain compatible with S11."""
-__version__ = "1.0.11"
+__version__ = "1.0.12"
 
 def display_version(value=__version__):
     parts=value.split(".")

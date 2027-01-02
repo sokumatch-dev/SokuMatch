@@ -60,6 +60,17 @@ class Navigation447(unittest.TestCase):
             self.assertEqual(data["menu-discovery"],{"reason":"ready","source":"callback","process_calls":4})
             self.assertEqual(data["overlay-discovery"],{"attempts":3})
 
+    def test_mod_menu_gate_allowlist(self):
+        from sokurank.windows_trial import _menu_discovery
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)
+            marker=p/"menu-acquisition-status.txt"
+            marker.write_text("source=stock_selected_keymap\ngate=render_callback\nroute=present\npresent_calls=3\npresent_fallback_calls=2\nend_scene_calls=0\nunavailable_end_slot=23\nf8_edges=2\nsecret=C:/Users/Test\n")
+            report=_menu_discovery(p)["menu-acquisition-status"]
+            self.assertEqual(report,{"source":"stock_selected_keymap","gate":"render_callback","route":"present","present_calls":3,"present_fallback_calls":2,"end_scene_calls":0,"unavailable_end_slot":23,"f8_edges":2})
+            marker.write_text("source=stock_selected_keymap\ngate=private_path\nf9_edges=-1\n")
+            self.assertEqual(_menu_discovery(p)["menu-acquisition-status"],{"source":"stock_selected_keymap"})
+
     def test_leave_active_never_aborts(self):
         b=self.bridge("connected",True);b.mid="active";b.auto_search=True
         b.command("leave_search","-")

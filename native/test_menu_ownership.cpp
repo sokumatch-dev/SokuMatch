@@ -1,12 +1,30 @@
 #include "menu_ownership.hpp"
 #include "connect_model.hpp"
 #include "render_health.hpp"
+#include "render_route.hpp"
 #include "menu_navigation.hpp"
 #include "match_view.hpp"
 #include <cassert>
 #include <iostream>
 using namespace sokurank;
 int main(){
+    // OIOverlay's cached EndScene skips our vtable callback. Present must
+    // choose the fallback only for frames without the normal callback.
+    NativeMenuFallback native;
+    for(int i=0;i<29;++i)assert(!native.candidate(false));
+    assert(native.candidate(false));assert(!native.active());native.verified();
+    assert(native.active()&&native.candidate(true));native.failed();assert(!native.active());
+    for(int i=0;i<29;++i)assert(!native.candidate(false));
+    assert(!native.candidate(true));assert(!native.candidate(false));native.reset();
+    RenderRouteTracker route;
+    assert(!route.fresh(1)&&route.begin_present());
+    route.ready(RenderRoute::present,10);
+    assert(route.fresh(510)&&!route.fresh(511)&&route.begin_present());
+    route.saw_end();route.ready(RenderRoute::end_scene,20);
+    assert(!route.begin_present());assert(route.begin_present());
+    route.invalidate();assert(!route.fresh(21));
+    route.saw_end();route.reset();assert(route.begin_present()&&!route.fresh(22));
+
     // Stock CMenuConnect root is independent of a stale submenu byte.
     // Depth 2 includes a root that was pushed above another title menu.
     for(unsigned depth: {1u,2u,3u}) {

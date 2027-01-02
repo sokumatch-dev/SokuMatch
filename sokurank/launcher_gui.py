@@ -191,6 +191,8 @@ class Launcher:
         compat=ttk.Checkbutton(f,text="SWRSToys互換直接起動（旧INI方式のみ・JSON環境では無効）",variable=self.compat_force);compat.pack(anchor="w");self.controls.append(compat)
         safe=ttk.Checkbutton(f,text="今回のみ既存登録MODを除外（切り分け）",variable=self.safe_mode);safe.pack(anchor="w");self.controls.append(safe)
         ttk.Button(f,text="MOD構成を診断（起動しない）",command=self.mod_preflight).pack(anchor="w")
+        mod_edit=ttk.Button(f,text="MODのオン・オフを保存（SokuModLoader）",command=self.edit_mod_settings)
+        mod_edit.pack(anchor="w");self.controls.append(mod_edit)
         self.game.trace_add("write",lambda *_:self.refresh_mod_status())
         self.refresh_mod_status()
         try:mode=load_mode(DISPLAY_PATH)
@@ -405,6 +407,55 @@ class Launcher:
         self.swt.set(mode in ("swrstoys","modloader"))
         self.auto_mode_status.set("起動方式: "+({"modloader":"SokuModLoader / JSON専用","swrstoys":"既存SWRSToys / MOD併用","standalone":"SokuMatch単独"}[mode])+"（自動判定）")
         return mode
+    def edit_mod_settings(self):
+        if self.update_busy or self.recovery_busy or self.process is not None or self.finalizing:return
+        from .modloader import editable_settings,save_editable_settings
+        from .ini_repair import confirm_restore
+        try:
+            assert_game_stopped()
+            recover_direct(CONFIG/"sessions",resolve_conflict=confirm_restore)
+            game=validate_game(self.game.get())
+            if self.select_launch_mode()!="modloader":raise ValueError("SokuModLoaderのJSON環境のみ対応しています。")
+            original,values=editable_settings(game.parent,stopped=assert_game_stopped)
+        except (OSError,ValueError,TypeError) as exc:
+            messagebox.showwarning("MOD設定",str(exc));return
+        class Editor(simpledialog.Dialog):
+            def body(dialog,master):
+                ttk.Label(master,text="天則・他のMOD設定ツールは終了したままにしてください。\n保存すると元のModLoaderSettings.jsonの有効/無効だけを変更します。",wraplength=590).pack(anchor="w",pady=6)
+                frame=ttk.Frame(master);frame.pack(fill="both",expand=True)
+                dialog.table=ttk.Treeview(frame,columns=("file","enabled"),show="headings",selectmode="extended",height=13)
+                dialog.table.heading("file",text="登録MOD");dialog.table.column("file",width=460)
+                dialog.table.heading("enabled",text="状態");dialog.table.column("enabled",width=75)
+                bar=ttk.Scrollbar(frame,orient="vertical",command=dialog.table.yview)
+                dialog.table.configure(yscrollcommand=bar.set);bar.pack(side="right",fill="y");dialog.table.pack(fill="both",expand=True)
+                dialog.keys=list(values);dialog.enabled=dict(values)
+                for i,key in enumerate(dialog.keys):dialog.table.insert("","end",iid=str(i),values=(key,"ON" if values[key] else "OFF"))
+                def toggle(state):
+                    for item in dialog.table.selection():
+                        key=dialog.keys[int(item)];dialog.enabled[key]=state
+                        dialog.table.item(item,values=(key,"ON" if state else "OFF"))
+                buttons=ttk.Frame(master);buttons.pack(pady=6)
+                ttk.Button(buttons,text="選択をON",command=lambda:toggle(True)).pack(side="left",padx=4)
+                ttk.Button(buttons,text="選択をOFF",command=lambda:toggle(False)).pack(side="left",padx=4)
+                return dialog.table
+            def buttonbox(dialog):
+                buttons=ttk.Frame(dialog);buttons.pack(pady=6)
+                ttk.Button(buttons,text="保存",command=dialog.ok).pack(side="left",padx=5)
+                cancel=ttk.Button(buttons,text="キャンセル",command=dialog.cancel);cancel.pack(side="left",padx=5)
+                dialog.bind("<Escape>",dialog.cancel);dialog.after_idle(cancel.focus_set)
+            def validate(dialog):
+                return dialog.enabled==values or messagebox.askyesno("MOD設定の保存","変更した有効/無効を今後の通常起動にも反映します。\n元のJSONはバックアップします。続けますか？",parent=dialog,default="no")
+            def apply(dialog):dialog.result=dialog.enabled
+        chosen=Editor(self.root,title="SokuModLoader MOD設定").result
+        if chosen is None:return
+        try:
+            if validate_game(self.game.get())!=game:raise ValueError("ゲームの場所が変更されました。")
+            backup=save_editable_settings(game.parent,original,chosen,CONFIG/"mod-settings-backups",stopped=assert_game_stopped)
+            if backup:
+                self.refresh_mod_status()
+                messagebox.showinfo("MOD設定","保存しました。次回の起動に反映されます。\n一括除外をOFFにして確認してください。")
+        except (OSError,ValueError,TypeError) as exc:messagebox.showwarning("MOD設定",str(exc))
+
     def mod_preflight(self):
         from .mod_plan import preflight
         try:self.select_launch_mode()

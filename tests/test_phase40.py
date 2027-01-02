@@ -152,7 +152,7 @@ class ManualTrial(unittest.TestCase):
             data=export_trial(out,{"checks":{"windows":"ok"},"mode":"standalone"},dict.fromkeys(values,"pass"))
             self.assertFalse(data["release_validated"])
             self.assertEqual(data["purpose"],"manual_windows_trial")
-            self.assertEqual(data["version"],"1.0.11")
+            self.assertEqual(data["version"],"1.0.12")
             self.assertIsNone(data["session_evidence"])
             self.assertEqual(json.loads(out.read_text())["manual_self_report"],dict.fromkeys(values,"pass"))
             values.pop("internet_relay")

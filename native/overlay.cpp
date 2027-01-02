@@ -15,6 +15,7 @@
 #include "menu_capture.hpp"
 #include "status_snapshot.hpp"
 #include "render_health_win.hpp"
+#include "render_route.hpp"
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -36,8 +37,16 @@ MenuOwnership ownership;
 MenuRetry retry;
 std::uint64_t input_valid_frames=0,input_invalid_frames=0,menu_acquires=0;
 std::uint64_t unavailable_frames=0,unfocused_frames=0,held_frames=0;
+std::uint64_t unavailable_hooks=0,unavailable_end_slot=0,unavailable_window=0,unavailable_mode=0,end_scene_calls=0,f8_edges=0,f9_edges=0;
+const char* menu_gate="not_observed";
+std::uint64_t present_calls=0,present_fallback_calls=0,present_probe_failures=0;
+RenderRouteTracker render_route;
+NativeMenuFallback native_fallback;
+std::uint64_t native_render_calls=0,native_probe_failures=0,native_draw_calls=0,native_capture_calls=0;
+bool native_capture_pending=false;
+bool in_present_fallback=false,fallback_scene_open=false;
 bool shared_mode=false, hooks_ready=false, rank_preferred=true, last_toggle=false, last_f8=false;
-bool had_focus=false, first_root_frame=false;
+bool had_focus=false, first_root_frame=false, last_input_f9=false;
 std::uint64_t native_blocks=0,native_releases=0;
 ULONGLONG last_panel_render=0;
 std::uint64_t menu_frames=0,menu_failures=0,menu_actions=0,menu_returns=0;
@@ -54,8 +63,12 @@ SettingsApply live_settings=nullptr;
 bool was_menu=false, was_f8=false, was_f9=false, battle_hud=false;
 using CreateFn=HRESULT (WINAPI*)(IDirect3D9*,UINT,D3DDEVTYPE,HWND,DWORD,D3DPRESENT_PARAMETERS*,IDirect3DDevice9**);
 using EndFn=HRESULT (WINAPI*)(IDirect3DDevice9*);
+using PresentFn=HRESULT (WINAPI*)(IDirect3DDevice9*,const RECT*,const RECT*,HWND,const RGNDATA*);
 CreateFn real_create=nullptr;
 EndFn real_end=nullptr;
+PresentFn real_present=nullptr;
+void** present_slot=nullptr;
+IDirect3DDevice9* overlay_device=nullptr;
 void** create_slot=nullptr;
 void** end_slot=nullptr;
 const char* attach_state="not_attempted";
@@ -78,7 +91,7 @@ bool in_network_menu() {
     return ObservedMenuRoot()||CurrentMenuRoot();
 }
 bool note(const wchar_t* name,const char* value) {
-    const auto path=folder+L"\\sokurank\\"+name;
+    const auto path=CaptureFilePath(folder+L"\\sokurank\\"+name);
     HANDLE f=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f==INVALID_HANDLE_VALUE)return false;
     DWORD n=0;auto size=static_cast<DWORD>(std::strlen(value));bool ok=WriteFile(f,value,size,&n,nullptr)&&n==size;CloseHandle(f);return ok;
@@ -93,7 +106,10 @@ void menu_note(bool force=false){
     const auto state=std::string("schema=1\nowner=")+owner+"\nblocked_native_updates="+std::to_string(native_blocks)+"\nreleased_frames="+std::to_string(native_releases)+"\n";
     note(L"menu-input-status.txt",state.c_str());
     const auto input_state=std::string("source=stock_selected_keymap\nvalid_frames=")+std::to_string(input_valid_frames)+"\ninvalid_frames="+std::to_string(input_invalid_frames)+"\nacquisitions="+std::to_string(menu_acquires)+"\nunavailable_frames="+std::to_string(unavailable_frames)+"\nunfocused_frames="+std::to_string(unfocused_frames)+"\nheld_frames="+std::to_string(held_frames)+"\n";
-    note(L"menu-acquisition-status.txt",input_state.c_str());
+    const auto detail=input_state+"gate="+menu_gate+"\nunavailable_hooks="+std::to_string(unavailable_hooks)+"\nunavailable_end_slot="+std::to_string(unavailable_end_slot)+"\nunavailable_window="+std::to_string(unavailable_window)+"\nunavailable_mode="+std::to_string(unavailable_mode)+"\nend_scene_calls="+std::to_string(end_scene_calls)+"\nf8_edges="+std::to_string(f8_edges)+"\nf9_edges="+std::to_string(f9_edges)+"\n";
+    const char* route=render_route.route()==RenderRoute::end_scene?"end_scene":render_route.route()==RenderRoute::present?"present":render_route.route()==RenderRoute::native_menu?"native_menu":"none";
+    const auto routes=detail+"route="+route+"\npresent_calls="+std::to_string(present_calls)+"\npresent_fallback_calls="+std::to_string(present_fallback_calls)+"\npresent_probe_failures="+std::to_string(present_probe_failures)+"\nnative_render_calls="+std::to_string(native_render_calls)+"\nnative_probe_failures="+std::to_string(native_probe_failures)+"\nnative_draw_calls="+std::to_string(native_draw_calls)+"\nnative_capture_calls="+std::to_string(native_capture_calls)+"\n";
+    note(L"menu-acquisition-status.txt",routes.c_str());
 }
 bool language_save_error=false;
 std::wstring language_directory(){
@@ -1082,7 +1098,7 @@ bool render(IDirect3DDevice9* dev,float x,float y,float w,float h,bool hud=false
                     dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);dev->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
                     const float u=320.0f/512.0f,v=static_cast<float>(bh)/th;
                     Quad q[4]={{x-.5f,y-.5f,0,1,0,0},{x+w-.5f,y-.5f,0,1,u,0},{x-.5f,y+h-.5f,0,1,0,v},{x+w-.5f,y+h-.5f,0,1,u,v}};
-                    rendered=SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,q,sizeof(Quad)));state->Apply();
+                    rendered=SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,q,sizeof(Quad)));rendered=SUCCEEDED(state->Apply())&&rendered;
                 }
                 state->Release();
             }
@@ -1111,8 +1127,46 @@ bool menu_window_visible(){
     auto root=GetAncestor(game_hwnd,GA_ROOT);
     return root&&IsWindowVisible(game_hwnd)&&!IsIconic(root);
 }
-bool menu_available(){
-    return hooks_ready&&MenuHooksIntact()&&end_slot&&menu_drawable(render_mode,menu_window_visible(),menu_focused());
+HRESULT WINAPI end_scene(IDirect3DDevice9* dev);
+HRESULT WINAPI present_frame(IDirect3DDevice9* dev,const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty);
+bool slot_owned(void** slot,void* callback){
+    void* current=nullptr;
+    return slot&&get(reinterpret_cast<std::uintptr_t>(slot),current)&&current==callback;
+}
+void select_overlay_device(IDirect3DDevice9* dev){
+    if(dev!=overlay_device){overlay_device=dev;render_route.reset();native_fallback.reset();native_capture_pending=false;render_mode=RenderMode::unknown;last_panel_render=0;}
+}
+bool menu_available(bool record=false){
+    const bool hooks=hooks_ready&&MenuHooksIntact();
+    // A non-null old vtable slot is not proof that our callback still owns it.
+    const bool slot=render_route.route()==RenderRoute::native_menu?native_fallback.active():slot_owned(end_slot,reinterpret_cast<void*>(end_scene));
+    const bool callback=render_route.fresh(GetTickCount64())&&
+        (render_route.route()!=RenderRoute::present||slot_owned(present_slot,reinterpret_cast<void*>(present_frame)));
+    const bool visible=menu_window_visible();
+    const bool drawable=menu_drawable(render_mode,visible,menu_focused());
+    if(record){
+        if(!hooks)++unavailable_hooks;
+        if(!slot)++unavailable_end_slot;
+        if(!visible)++unavailable_window;
+        if(!drawable_mode(render_mode))++unavailable_mode;
+        menu_gate=!hooks?"menu_hook":!slot?"end_scene_slot":!visible?"window_not_visible":!callback?"render_callback":!drawable?"render_mode":"ready";
+    }
+    return hooks&&slot&&callback&&drawable;
+}
+bool valid_game_window(HWND candidate){
+    DWORD pid=0;return candidate&&IsWindow(candidate)&&GetWindowThreadProcessId(candidate,&pid)&&pid==GetCurrentProcessId();
+}
+HWND presentation_window(IDirect3DDevice9* dev,HWND fallback){
+    IDirect3DSwapChain9* chain=nullptr;
+    if(SUCCEEDED(dev->GetSwapChain(0,&chain))&&chain){
+        D3DPRESENT_PARAMETERS p{};
+        const bool ok=SUCCEEDED(chain->GetPresentParameters(&p));
+        chain->Release();
+        if(ok&&valid_game_window(p.hDeviceWindow))return p.hDeviceWindow;
+    }
+    if(valid_game_window(fallback))return fallback;
+    D3DDEVICE_CREATION_PARAMETERS cp{};
+    return SUCCEEDED(dev->GetCreationParameters(&cp))&&valid_game_window(cp.hFocusWindow)?cp.hFocusWindow:nullptr;
 }
 // Stock SokuLib SoundManager ABI; only play a system SE on the menu update
 // thread, never while a live battle is running. No sound assets distributed.
@@ -1152,36 +1206,7 @@ void navigate(Navigate edge){
         else activate_control(focus.current());
     }else if(edge==Navigate::Cancel){menu_sound(0x29);if(panel.screen!=Screen::Main)activate_control(Hit::Back);else request_native();}
 }
-HRESULT WINAPI end_scene(IDirect3DDevice9* dev){
-    flush_leave_search();
-    // Do not call overlay drawing or capture on a lost device. Let the game's original Reset path run.
-    render_health.begin(folder);
-    const bool foreground=game_hwnd&&IsWindow(game_hwnd)&&menu_focused();
-    auto state=RenderDevice::unknown;
-    auto mark=[&](RenderStage phase){render_health.mark(phase,render_mode,state,foreground);};
-    mark(RenderStage::cooperative);
-    const HRESULT cooperative=dev->TestCooperativeLevel();
-    state=cooperative==D3D_OK?RenderDevice::ready:cooperative==D3DERR_DEVICELOST?RenderDevice::lost:cooperative==D3DERR_DEVICENOTRESET?RenderDevice::not_reset:RenderDevice::unavailable;
-    static HRESULT last_device=S_FALSE;
-    if(last_device!=cooperative){last_device=cooperative;note(L"device-status.txt",cooperative==D3D_OK?"ready":cooperative==D3DERR_DEVICENOTRESET?"not_reset":"lost_or_unavailable");}
-    if(cooperative!=D3D_OK){
-        render_mode=RenderMode::unknown;last_panel_render=0;ownership.rendered(false);keys.reset();
-        was_f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0;was_f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
-        mark(RenderStage::original);const auto result=real_end(dev);mark(RenderStage::complete);return result;
-    }
-    mark(RenderStage::mode);
-    // Keep drawing on the live windowed device even when another application
-    // owns focus. Do not force foreground or draw a lost/minimized device.
-    const bool visible=menu_window_visible();
-    render_mode=visible?query_render_mode(dev):RenderMode::unknown;
-    const bool drawable_now=menu_drawable(render_mode,visible,foreground);
-    mark(RenderStage::overlay);
-    sample_desync();
-    const bool here=drawable_now&&in_network_menu()&&game_hwnd&&IsWindow(game_hwnd);
-    const bool focused=here&&menu_focused();
-    const bool f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
-    const bool f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
-    if(here&&ownership.draws_rank()&&menu_available()){
+bool draw_rank_panel(IDirect3DDevice9* dev){
         D3DVIEWPORT9 vp{};
         bool rendered=false;
         if(SUCCEEDED(dev->GetViewport(&vp))&&vp.X==0&&vp.Y==0&&vp.Width>0&&vp.Height>0){
@@ -1211,6 +1236,48 @@ HRESULT WINAPI end_scene(IDirect3DDevice9* dev){
             if(!menu_observed)menu_observed=note(L"menu-status.txt","network menu observed\n");
         }else{last_panel_render=0;++menu_failures;keys.reset();}
         menu_note();
+        return rendered;
+}
+HRESULT call_original_end(IDirect3DDevice9* dev){
+    if(in_present_fallback)fallback_scene_open=false;
+    return real_end(dev);
+}
+HRESULT WINAPI end_scene(IDirect3DDevice9* dev){
+    if(dev!=overlay_device)return real_end(dev);
+    if(!in_present_fallback){++end_scene_calls;render_route.saw_end();}
+    if(native_fallback.active()&&in_network_menu())return call_original_end(dev);
+    flush_leave_search();
+    // Do not call overlay drawing or capture on a lost device. Let the game's original Reset path run.
+    render_health.begin(folder);
+    const bool foreground=game_hwnd&&IsWindow(game_hwnd)&&menu_focused();
+    auto state=RenderDevice::unknown;
+    auto mark=[&](RenderStage phase){render_health.mark(phase,render_mode,state,foreground);};
+    mark(RenderStage::cooperative);
+    const HRESULT cooperative=dev->TestCooperativeLevel();
+    state=cooperative==D3D_OK?RenderDevice::ready:cooperative==D3DERR_DEVICELOST?RenderDevice::lost:cooperative==D3DERR_DEVICENOTRESET?RenderDevice::not_reset:RenderDevice::unavailable;
+    static HRESULT last_device=S_FALSE;
+    if(last_device!=cooperative){last_device=cooperative;note(L"device-status.txt",cooperative==D3D_OK?"ready":cooperative==D3DERR_DEVICENOTRESET?"not_reset":"lost_or_unavailable");}
+    if(cooperative!=D3D_OK){
+        render_route.invalidate();render_mode=RenderMode::unknown;last_panel_render=0;ownership.rendered(false);keys.reset();
+        was_f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0;was_f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
+        mark(RenderStage::original);const auto result=call_original_end(dev);mark(RenderStage::complete);return result;
+    }
+    mark(RenderStage::mode);
+    // Keep drawing on the live windowed device even when another application
+    // owns focus. Do not force foreground or draw a lost/minimized device.
+    const bool visible=menu_window_visible();
+    render_mode=visible?query_render_mode(dev):RenderMode::unknown;
+    const bool drawable_now=menu_drawable(render_mode,visible,foreground);
+    if(drawable_now)render_route.ready(in_present_fallback?RenderRoute::present:RenderRoute::end_scene,GetTickCount64());
+    else render_route.invalidate();
+    mark(RenderStage::overlay);
+    sample_desync();
+    const bool here=drawable_now&&in_network_menu()&&game_hwnd&&IsWindow(game_hwnd);
+    const bool focused=here&&menu_focused();
+    const bool f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+    const bool f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
+    if(here&&ownership.draws_rank()&&menu_available()){
+        draw_rank_panel(dev);
     }else if(ownership.draws_rank()){
         last_panel_render=0;
         // Transition is resolved by the next game-process frame. Do not
@@ -1229,7 +1296,8 @@ HRESULT WINAPI end_scene(IDirect3DDevice9* dev){
         }
     }
     mark(RenderStage::original);
-    const auto result=real_end(dev);
+    const auto result=call_original_end(dev);
+    if(FAILED(result)){render_route.invalidate();last_panel_render=0;ownership.rendered(false);}
     // Manual F9 only; capture the game backbuffer after EndScene, before
     // Present. Never capture the desktop, background windows, or battles.
     if(SUCCEEDED(result)&&focused&&f9&&!was_f9&&menu_focused()&&query_render_mode(dev)==RenderMode::windowed){
@@ -1247,9 +1315,90 @@ bool swap_slot(void** slot,void* replacement,void* prior){
     DWORD ignored=0;VirtualProtect(slot,sizeof(void*),old,&ignored);
     return ok;
 }
+bool same_runtime_method(void* a,void* b){
+    MEMORY_BASIC_INFORMATION x{},y{};
+    auto executable=[](const MEMORY_BASIC_INFORMATION& m){
+        const auto p=m.Protect&0xff;
+        return m.State==MEM_COMMIT&&m.Type==MEM_IMAGE&&!(m.Protect&(PAGE_GUARD|PAGE_NOACCESS))&&
+            (p==PAGE_EXECUTE||p==PAGE_EXECUTE_READ||p==PAGE_EXECUTE_READWRITE||p==PAGE_EXECUTE_WRITECOPY);
+    };
+    return a&&b&&VirtualQuery(a,&x,sizeof(x))&&VirtualQuery(b,&y,sizeof(y))&&
+        executable(x)&&executable(y)&&x.AllocationBase==y.AllocationBase;
+}
+void attach_present(void** table){
+    if(!shared_mode||!table||!real_end)return;
+    void* prior=nullptr;auto slot=table+17;
+    if(!get(reinterpret_cast<std::uintptr_t>(slot),prior)||!prior)return;
+    if(prior==reinterpret_cast<void*>(present_frame)){if(real_present)present_slot=slot;return;}
+    // Do not replace a competing detour, or accept unrelated renderers.
+    if((real_present&&prior!=reinterpret_cast<void*>(real_present))||
+        !same_runtime_method(prior,reinterpret_cast<void*>(real_end)))return;
+    auto previous=real_present;real_present=reinterpret_cast<PresentFn>(prior);
+    if(swap_slot(slot,reinterpret_cast<void*>(present_frame),prior)){
+        present_slot=slot;note(L"present-status.txt","installed\n");
+    }else real_present=previous;
+}
+bool default_backbuffer(IDirect3DDevice9* dev){
+    IDirect3DSurface9 *rt=nullptr,*bb=nullptr;
+    const bool ok=SUCCEEDED(dev->GetRenderTarget(0,&rt))&&rt&&
+        SUCCEEDED(dev->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&bb))&&bb&&rt==bb;
+    if(rt)rt->Release();if(bb)bb->Release();return ok;
+}
+bool probe_native_scene(IDirect3DDevice9* dev){
+    IDirect3DStateBlock9* state=nullptr;
+    if(FAILED(dev->CreateStateBlock(D3DSBT_ALL,&state))||!state)return false;
+    if(FAILED(state->Capture())){state->Release();return false;}
+    struct Vertex{float x,y,z,rhw;};
+    const Vertex q[3]={{0,0,0,1},{0,0,0,1},{0,0,0,1}};
+    // A degenerate primitive has no pixels. Also disable writes and depth/stencil.
+    bool ok=SUCCEEDED(dev->SetVertexShader(nullptr))&&SUCCEEDED(dev->SetPixelShader(nullptr))&&
+        SUCCEEDED(dev->SetFVF(D3DFVF_XYZRHW))&&SUCCEEDED(dev->SetRenderState(D3DRS_COLORWRITEENABLE,0))&&
+        SUCCEEDED(dev->SetRenderState(D3DRS_ZENABLE,D3DZB_FALSE))&&SUCCEEDED(dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE))&&
+        SUCCEEDED(dev->SetRenderState(D3DRS_STENCILENABLE,FALSE))&&
+        SUCCEEDED(dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,q,sizeof(Vertex)));
+    const bool restored=SUCCEEDED(state->Apply());state->Release();return ok&&restored;
+}
+HRESULT WINAPI present_frame(IDirect3DDevice9* dev,const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty){
+    if(dev!=overlay_device)return real_present(dev,src,dst,window,dirty);
+    ++present_calls;
+    if(native_fallback.active()&&in_network_menu()){render_route.begin_present();return real_present(dev,src,dst,window,dirty);}
+    const bool fallback=render_route.begin_present();
+    // Normal EndScene already rendered this frame. Use an independent,
+    // balanced scene only if a cached game call bypassed our EndScene.
+    if(fallback){
+        const bool relevant=in_network_menu()||in_network_battle();
+        if(relevant&&slot_owned(end_slot,reinterpret_cast<void*>(end_scene))&&
+           slot_owned(present_slot,reinterpret_cast<void*>(present_frame))&&
+           (!window||window==game_hwnd)&&!src&&!dst&&!dirty&&
+           dev->TestCooperativeLevel()==D3D_OK&&
+           menu_drawable(query_render_mode(dev),menu_window_visible(),menu_focused())&&default_backbuffer(dev)&&
+           SUCCEEDED(dev->BeginScene())){
+            in_present_fallback=true;fallback_scene_open=true;++present_fallback_calls;
+            // end_scene performs exactly one real EndScene and optional F9 capture.
+            // This invokes our own wrapper directly, not OIOverlay's call-site hook.
+            HRESULT hr=E_FAIL;
+            try{hr=end_scene(dev);}catch(...){
+                // A C++ failure before the original EndScene must still close
+                // our scene. Never issue a second EndScene after it was called.
+                if(fallback_scene_open)call_original_end(dev);
+                last_panel_render=0;ownership.rendered(false);keys.reset();
+            }
+            in_present_fallback=false;fallback_scene_open=false;
+            if(FAILED(hr)){++present_probe_failures;render_route.invalidate();}
+        }else{
+            if(relevant)++present_probe_failures;
+            render_route.invalidate();
+            if(ownership.draws_rank()){last_panel_render=0;ownership.rendered(false);keys.reset();}
+        }
+    }
+    const auto hr=real_present(dev,src,dst,window,dirty);
+    if(FAILED(hr)){render_route.invalidate();last_panel_render=0;ownership.rendered(false);}
+    return hr;
+}
 HRESULT WINAPI create_device(IDirect3D9* api,UINT a,D3DDEVTYPE t,HWND hwnd,DWORD flags,D3DPRESENT_PARAMETERS* p,IDirect3DDevice9** out){
     HRESULT hr=real_create(api,a,t,hwnd,flags,p,out);
     if(SUCCEEDED(hr)&&p&&out&&*out){
+        select_overlay_device(*out);
         game_hwnd=p->hDeviceWindow?p->hDeviceWindow:hwnd;render_mode=RenderMode::unknown;
         auto slot=*reinterpret_cast<void***>(*out)+42;
         if(!end_slot){
@@ -1301,16 +1450,12 @@ void AttachSharedDevice(){
         ||!get(reinterpret_cast<std::uintptr_t>(table+42),prior)||!prior){report("end_scene_pointer");return;}
     // Use the device's creation/focus window if the fixed HWND is stale.
     // Restrict to the actual game process.
-    auto valid_window=[](HWND candidate){
-        DWORD pid=0;return candidate&&IsWindow(candidate)&&GetWindowThreadProcessId(candidate,&pid)&&pid==GetCurrentProcessId();
-    };
-    if(!get(0x89ff90,hwnd)||!valid_window(hwnd)){
-        D3DDEVICE_CREATION_PARAMETERS cp{};
-        if(FAILED(dev->GetCreationParameters(&cp))||!valid_window(cp.hFocusWindow)){report("window_pointer");return;}
-        hwnd=cp.hFocusWindow;
-    }
+    get(0x89ff90,hwnd);
+    hwnd=presentation_window(dev,hwnd);
+    if(!hwnd){report("window_pointer");return;}
+    select_overlay_device(dev);
     if(prior==reinterpret_cast<void*>(end_scene)){
-        if(real_end){end_slot=table+42;game_hwnd=hwnd;report("attached");}
+        if(real_end){end_slot=table+42;game_hwnd=hwnd;attach_present(table);report("attached");}
         else report("hook_original_missing");
         return;
     }
@@ -1322,28 +1467,70 @@ void AttachSharedDevice(){
     load_prefs();game_hwnd=hwnd;render_mode=RenderMode::unknown;
     auto previous=real_end;real_end=reinterpret_cast<EndFn>(prior);
     if(swap_slot(table+42,reinterpret_cast<void*>(end_scene),prior)){
-        end_slot=table+42;report("attached");
+        end_slot=table+42;attach_present(table);report("attached");
         note(L"overlay-status.txt",shared_mode?"SWRSToys shared EndScene installed\n":"Device EndScene installed\n");
     }else{real_end=previous;report("swap_failed");}
 }
 void ConfirmMenuHooksInstalled(){hooks_ready=true;}
 void BeginMenuRoot(bool new_session){
+    native_fallback.reset();native_capture_pending=false;
+    if(render_route.route()==RenderRoute::native_menu)render_route.invalidate();
     if(new_session)rank_preferred=true;
     panel.leave();keys.reset();decimal_keys.reset();focus.synchronize({},L"");
     last_panel_render=0;had_focus=false;last_toggle=false;
     last_f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+    last_input_f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
     ownership.leave();retry.begin(rank_preferred);first_root_frame=true;
     menu_note(true);
 }
 void LeaveMenuRoot(){
+    native_fallback.reset();native_capture_pending=false;
+    if(render_route.route()==RenderRoute::native_menu)render_route.invalidate();
     ownership.leave();retry.cancel();first_root_frame=false;keys.reset();decimal_keys.reset();last_panel_render=0;had_focus=false;
     last_toggle=false;
 }
-bool SuppressNativeMenuRender(){return ownership.draws_rank()&&menu_available();}
+bool SuppressNativeMenuRender(){return render_route.route()!=RenderRoute::native_menu&&ownership.draws_rank()&&menu_available();}
+bool DrawNativeMenuFallback(){
+    if(!shared_mode||!hooks_ready||!MenuHooksIntact()||!in_network_menu())return false;
+    ++native_render_calls;
+    const auto now=GetTickCount64();
+    if(!native_fallback.candidate(render_route.route()!=RenderRoute::native_menu&&render_route.fresh(now)))return false;
+    IDirect3DDevice9* dev=nullptr;
+    const auto fail=[](){++native_probe_failures;native_fallback.failed();render_route.invalidate();last_panel_render=0;ownership.rendered(false);keys.reset();return false;};
+    if(!get(0x8a0e30,dev)||!dev||dev!=overlay_device||!menu_window_visible()||dev->TestCooperativeLevel()!=D3D_OK)return fail();
+    render_mode=query_render_mode(dev);
+    if(!menu_drawable(render_mode,menu_window_visible(),menu_focused())||!default_backbuffer(dev))return fail();
+    // Verify the actual in-scene callback, not just device presence.
+    if(!native_fallback.active()||!ownership.draws_rank()){
+        if(!probe_native_scene(dev))return fail();
+    }
+    native_fallback.verified();render_route.ready(RenderRoute::native_menu,now);
+    if(!ownership.draws_rank())return false;
+    try{
+        if(!draw_rank_panel(dev))return fail();
+        ++native_draw_calls;was_menu=true;return true;
+    }catch(...){return fail();}
+}
+void CaptureNativeMenuFallback(){
+    if(!native_capture_pending||!native_fallback.active())return;
+    native_capture_pending=false;
+    if(!MenuHooksIntact()||!in_network_menu()||!menu_focused()||!menu_window_visible()||!overlay_device||
+       overlay_device->TestCooperativeLevel()!=D3D_OK||query_render_mode(overlay_device)!=RenderMode::windowed)return;
+    IDirect3DDevice9* current=nullptr;
+    if(!get(0x8a0e30,current)||current!=overlay_device||!default_backbuffer(current))return;
+    ++native_capture_calls;
+    const bool ok=SaveMenuBackbuffer(current,folder+L"\\sokurank\\menu-capture.bmp");
+    note(L"menu-capture-status.txt",ok?"saved\n":"unavailable\n");
+}
 bool ProcessMenuInput(const sokurank::GameInput& input,bool valid){
     if(!in_network_menu()){LeaveMenuRoot();return false;}
-    const bool focused=menu_focused(),available=menu_available();
+    const bool focused=menu_focused(),available=menu_available(true);
     const bool f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+    if(f8&&!last_f8&&focused)++f8_edges;
+    const bool f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
+    if(f9&&!last_input_f9&&focused){++f9_edges;if(native_fallback.active())native_capture_pending=true;}
+    if(!focused)native_capture_pending=false;
+    last_input_f9=f9;
     if(valid)++input_valid_frames;else ++input_invalid_frames;
     unsigned digit_mask=0;
     if(focused&&ownership.owner()==MenuOwner::Rank&&panel.screen==Screen::Friend&&FocusNav::is_digit(focus.current())){

@@ -1,7 +1,7 @@
 """Stage the user's existing SWRSToys installation, never edit the source."""
 import shutil, stat, json, hashlib
 from pathlib import Path, PureWindowsPath
-from .settings import atomic_write, render_ini
+from .settings import atomic_write, render_ini, extended_path
 
 BUNDLED_REL=Path("modules/SokuRankGiuroll/giuroll.dll")
 RANK_REL=Path("modules/SokuRank/SokuRankModule.dll")
@@ -21,7 +21,7 @@ def checked_relative(root, path):
 
 def checked(p):
     p=Path(p)
-    s=p.lstat()
+    s=extended_path(p).lstat()
     if p.is_symlink() or getattr(s,"st_file_attributes",0)&0x400:
         raise ValueError("MODのリンク・ジャンクションは未対応: "+str(p))
     return p

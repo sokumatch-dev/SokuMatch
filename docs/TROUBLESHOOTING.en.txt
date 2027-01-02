@@ -170,3 +170,9 @@ The shareable diagnostic JSON includes route decisions and per-route UDP
 send/receive counters and excludes IP, authentication and game data.
 
 V1.0.11 DEVELOPMENT CANDIDATE: A game with incomplete result reports does not affect rating. Return to the network menu before searching again. Save the shareable report under Connection Diagnostics; do not share raw logs or credentials.
+
+[v1.0.12 MOD compatibility fixes]
+This update addresses in-game menu rendering with OIOverlay and long-path errors during MOD settings recovery.
+Close the game and other MOD configuration tools, then use the SokuModLoader MOD settings save button in SETUP to change individual modules. Leave the one-time exclusion option unchecked. The original JSON is backed up.
+If prompted to recover settings, follow the instructions; do not manually delete locks or original settings. Save a shareable diagnostic report if problems persist.
+Ranked matchmaking remains closed. This update does not reset ratings or change ranked rules.

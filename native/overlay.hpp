@@ -17,6 +17,8 @@ void BeginMenuRoot(bool new_session);
 void LeaveMenuRoot();
 bool ProcessMenuInput(const sokurank::GameInput& input,bool valid);
 bool SuppressNativeMenuRender();
+bool DrawNativeMenuFallback();
+void CaptureNativeMenuFallback();
 void ConfirmMenuHooksInstalled();
 bool MenuHooksIntact();
 

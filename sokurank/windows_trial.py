@@ -10,6 +10,12 @@ from .swrstoys import module_ini
 from .display import windowresizer_registered
 
 CHECKLIST = {
+    "oi_overlay_f8":"OIOverlay有効・F8でSokuMatch表示",
+    "oi_overlay_f9":"OIOverlay有効・F9で画面保存",
+    "oi_overlay_ip":"OIOverlayのIP入力欄も表示・操作可能",
+    "mod_individual_toggle":"OIOverlayだけOFF、ScoreTransferはONを維持",
+    "mod_persist_restart":"再起動後に個別MOD設定が維持される",
+    "mod_restore_prompt":"正常終了後に外部変更の復旧確認が繰り返されない",
     "launcher":"EXEの初回起動・ゲームパス再利用",
     "network_menu":"ネットワーク画面に追加メニュー表示",
     "controller":"標準方向・決定・戻る／コントローラー",
@@ -120,7 +126,10 @@ def _menu_discovery(folder):
             values=dict(line.split("=",1) for line in raw.decode("ascii").splitlines() if "=" in line)
             if values.get("source")=="stock_selected_keymap":
                 item={"source":"stock_selected_keymap"}
-                for key in ("valid_frames","invalid_frames","acquisitions","unavailable_frames","unfocused_frames","held_frames"):
+                if values.get("gate") in ("not_observed","menu_hook","end_scene_slot","window_not_visible","render_callback","render_mode","ready"):
+                    item["gate"]=values["gate"]
+                if values.get("route") in ("none","end_scene","present","native_menu"):item["route"]=values["route"]
+                for key in ("valid_frames","invalid_frames","acquisitions","unavailable_frames","unfocused_frames","held_frames","unavailable_hooks","unavailable_end_slot","unavailable_window","unavailable_mode","end_scene_calls","f8_edges","f9_edges","present_calls","present_fallback_calls","present_probe_failures","native_render_calls","native_probe_failures","native_draw_calls","native_capture_calls"):
                     v=values.get(key, "")
                     if v.isascii() and v.isdigit() and len(v)<=10:item[key]=_bounded_int(int(v))
                 result["menu-acquisition-status"]=item
@@ -143,6 +152,10 @@ def session_evidence(session):
     conf=mods.get("configured_modules")
     conf=conf if isinstance(conf,list) else []
     loaded=sum(m.get("loaded") is True for m in conf if isinstance(m,dict))
+    def known_mod(name):
+        observed=mods.get("known_mods")
+        if not isinstance(observed,dict):return "unobserved"
+        return _enum(observed.get(name),("loaded","not_loaded","not_registered"))
     exit_data=d.get("exit") if isinstance(d.get("exit"),dict) else {}
     from .recovery import EXIT_CODES
     try:wr=windowresizer_registered(session)
@@ -164,7 +177,9 @@ def session_evidence(session):
             "startup_probe":{"state":_enum(probe.get("state"),STATES),"trace":_enum(probe.get("trace"),TRACES),
                              "visible_window_observed":_bool(probe.get("visible_window_observed")),
                              "init_return_observed":_bool(probe.get("init_return_observed"))},
+            "known_mods":{"OIOverlay":known_mod("OIOverlay"),"ScoreTransfer":known_mod("ScoreTransfer")},
             "module_snapshot_present":bool(mods),"default_ini":_bool(mods.get("default_ini")),
+            "loader_kind":_enum(mods.get("loader_kind"),("modloader","legacy")),"safe_mode":_bool(mods.get("safe_mode")),
             "launch_mode":_enum(mods.get("mode"),("swrstoys","standalone")),
             "proxy_loaded":_bool(mods.get("proxy_loaded")),
             "sokumatch_module_loaded":_bool(mods.get("sokurank_module_loaded")),

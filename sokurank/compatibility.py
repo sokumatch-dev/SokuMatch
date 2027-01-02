@@ -37,6 +37,14 @@ def module_paths(pid,expected):
 def path_id(path):
     return os.path.normcase(os.path.realpath(os.path.abspath(path))).replace("\\","/").casefold()
 
+def known_mod_status(modules, loaded):
+    from pathlib import PureWindowsPath
+    result={}
+    for name in ("OIOverlay","ScoreTransfer"):
+        matches=[p for p in modules.values() if isinstance(p,str) and PureWindowsPath(p).stem.casefold()==name.casefold()]
+        result[name]="loaded" if any(path_id(p) in loaded for p in matches) else "not_loaded" if matches else "not_registered"
+    return result
+
 def assess_modules(session,paths):
     session=Path(session)
     if (session/"direct-launch.json").is_file():
@@ -65,6 +73,7 @@ def assess_modules(session,paths):
                 "giuroll_settings_api":read_marker(session/"sokurank","giuroll-settings-api.txt") or "unobserved",
                 "other_named_giuroll_count":len(other),"other_alias_giuroll_count":len(aliases),"unexpected_local_dlls":unexpected,"uninspected_local_count":uninspected,"safe_mode":record.get("safe_mode",False),"disabled_modules":record.get("disabled_modules",[]),"proxy_loaded":path_id(record["proxy"]) in loaded,
                 "sokurank_module_loaded":path_id(record["rank_module"]) in loaded if sw else None,
+                "known_mods":known_mod_status(record["modules"],loaded),
                 "configured_modules":[{"key":k,"loaded":path_id(p) in loaded} for k,p in record["modules"].items()],
                 "loader_initialized":read_marker(session/"sokurank","loader-status.txt")=="giuroll=0.6.18\ninitialized=1"}
     sw=(session/"sokurank/swrstoys-session.json").is_file()
