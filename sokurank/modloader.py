@@ -157,6 +157,64 @@ def check_discovery(root):
         if count > 4096:
             raise ValueError("MOD探索上限")
 
+def session_registration(path):
+    return any(re.fullmatch(r"sokuranksession-[0-9a-f]{32}", part, re.I) for part in path.parts) or path.stem.casefold() in {"sokurankmodule", "sokumatch"}
+
+
+def editable_settings(root, *, stopped):
+    """Read original settings only while no launch transaction is active."""
+    stopped()
+    root = Path(root)
+    cfg = check_loader(root)
+    check_pending(root)
+    check_discovery(root)
+    for name in (LOCK_NAME, "SokuMatch-SWRSToys.lock"):
+        if present(entry(root, name)):
+            raise ValueError("起動中または設定復旧が必要です。MOD設定は変更しません。")
+    if any(root.glob("SokuMatch-SWRSToys-*.original.bak")):
+        raise ValueError("前回のINI設定復旧が必要です。")
+    raw = bounded(cfg)
+    return raw, {key: val["enabled"] for key,val in parse(raw)["modules"].items()
+                 if not session_registration(relative(key))}
+
+
+def save_editable_settings(root, original, enabled, backup_dir, *, stopped):
+    """Explicitly change enabled flags only; never touch active session or generated INI."""
+    from .settings import atomic_write
+    from .direct_launch import _new_file
+    import uuid
+    root = Path(root)
+    current, expected = editable_settings(root, stopped=stopped)
+    if current != original or set(enabled) != set(expected) or any(type(v) is not bool for v in enabled.values()):
+        raise ValueError("MOD設定が変更されました。再度設定画面を開いてください。")
+    data = parse(original)
+    for key, value in enabled.items():
+        if value and not expected[key]:
+            actual = canonical_path(root, relative(key))
+            if actual is None:
+                raise ValueError("DLLが見つかりません: " + key)
+            pe_x86(root / actual)
+        data["modules"][key]["enabled"] = value
+    if enabled == expected:
+        return None
+    new = encode(data)
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    checked(backup_dir)
+    backup = backup_dir / ("ModLoaderSettings-" + uuid.uuid4().hex + ".json")
+    _new_file(backup, original)
+    if bounded(backup) != original:
+        raise ValueError("MOD設定のバックアップ検証に失敗しました。")
+    # Recheck after backup creation; no loader/tool is allowed to be running.
+    if editable_settings(root, stopped=stopped) != (original, expected):
+        raise ValueError("保存直前にMOD設定が変更されました。")
+    cfg = entry(root, JSON_NAME)
+    atomic_write(cfg, new)
+    if bounded(cfg) != new:
+        raise ValueError("MOD設定の保存確認に失敗しました。バックアップを保持します。")
+    return backup
+
+
 def plan(root, *, safe=False, hashes=None, isolate_ap=False):
     """Return original bytes, staged object, diagnostic rows and active paths."""
     from .mod_plan import giuroll_identity, CONFLICTS
@@ -173,8 +231,7 @@ def plan(root, *, safe=False, hashes=None, isolate_ap=False):
     identities = set()
     for i, (key, val) in enumerate(data["modules"].items()):
         path = relative(key)
-        old = any(re.fullmatch(r"sokuranksession-[0-9a-f]{32}", part, re.I) for part in path.parts)
-        old = old or path.stem.casefold() in {"sokurankmodule", "sokumatch"}
+        old = session_registration(path)
         reason = "unverified_existing_mod"
         decision = "keep"
         actual = None

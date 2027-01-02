@@ -134,3 +134,12 @@ observation.jsonl、menu-status.txt 等。发送前检查个人姓名、本机�
 UDP 收发计数，不包含 IP、认证信息及游戏数据。
 
 【v1.0.11 开发候选版】结果报告不完整的比赛不会计入积分。再次搜索前请返回网络对战菜单。请通过连接诊断保存可共享报告，不要发送原始日志或认证信息。
+
+
+■ SokuModLoader 的 MOD 开关设置被还原（v1.0.12 开发候选版）
+关闭游戏及其他 MOD 配置工具。在 SETUP 中选择「MODのオン・オフを保存（SokuModLoader）」（保存 MOD 启用/禁用设置），选择已注册的 MOD 并保存。
+仅修改原始 ModLoaderSettings.json 的启用状态，原始 JSON 备份到 userdata/mod-settings-backups。
+旧的 SokuMatch 临时注册项不可编辑，不修改自动生成的 INI 或 DLL。测试时请关闭全部排除选项。
+每次禁用少量疑似冲突的 MOD 以进行比较。如有未完成的配置恢复，请先完成。
+F8/F9 异常时请导出诊断报告和 module-check.json，不要发送认证信息或完整的原始 JSON/INI。
+对于 OIOverlay 共存，在 EndScene 被绕过时新增了实验性的 Present 绘制备用路径，实际游戏尚未验证。诊断包括 route、present_calls 和 present_fallback_calls。不强制覆盖冲突的钩子。

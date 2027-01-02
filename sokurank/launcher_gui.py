@@ -20,7 +20,8 @@ from .shutdown import ExitDrain, write_shutdown_diagnostic
 # Frozen EXE can be moved with its package; user data lives alongside it.
 PACKAGE=Path(sys.executable).resolve().parent if getattr(sys,"frozen",False) else ROOT
 RANKED_TEST_MODE="--ranked-test" in sys.argv[1:]
-CONFIG=PACKAGE/("userdata-ranked-test" if RANKED_TEST_MODE else "userdata")
+MOD_COMPAT_TEST="--mod-compat-test" in sys.argv[1:]
+CONFIG=PACKAGE/("userdata-mod-compat-test" if MOD_COMPAT_TEST else "userdata-ranked-test" if RANKED_TEST_MODE else "userdata")
 SETTINGS=CONFIG/"network.json"
 GAME_PATH=CONFIG/"game.json"
 DISPLAY_PATH=CONFIG/"display.json"
@@ -89,7 +90,7 @@ def saved_game():
     try:
         data=json.loads(GAME_PATH.read_text(encoding="utf-8"))
         return validate_game(data["path"])
-    except (OSError,ValueError,TypeError,KeyError):return discover_game()
+    except (OSError,ValueError,TypeError,KeyError):return None if MOD_COMPAT_TEST else discover_game()
 
 def remember_game(path):
     p=validate_game(path)
@@ -127,7 +128,7 @@ def confirm_selective_mods(parent, proposal):
 class Launcher:
     def __init__(self,root,*,direct=False):
         self.direct=direct;self.root=root; self.process=None; self.monitor=None; self.bridge_thread=None; self.restart_mid=None; self.session=None; self.loader_seen=False
-        root.title(f"SokuMatch v{display_version()}")
+        root.title(f"SokuMatch v{display_version()} — MOD併用テスト専用" if MOD_COMPAT_TEST else f"SokuMatch v{display_version()}")
         self.update_busy=False
         self.exit_drain=ExitDrain();self.stop_workers=threading.Event();self.finalizing=False;self.hard_exit_requested=False
         self.started_at=0;self.hung_since=None;self.forced_stop=False;self.last_session=None;self.recovery_busy=False
@@ -161,7 +162,7 @@ class Launcher:
                 if target.winfo_class() not in ("TSpinbox","Spinbox"):canvas.yview_scroll(-int(e.delta/120),"units")
         root.bind("<MouseWheel>",scroll,add="+")
         ttk.Label(f,text="SokuMatch",font=("Segoe UI",22,"bold")).pack(anchor="w")
-        ttk.Label(f,text="SWRSToys / SokuModLoader対応・内蔵通信エンジン ｜ Windows").pack(anchor="w",pady=(2,16))
+        ttk.Label(f,text="MOD併用テスト専用・ローカルデモ（正式レート・認証・更新なし）" if MOD_COMPAT_TEST else "SWRSToys / SokuModLoader対応・内蔵通信エンジン ｜ Windows",wraplength=500).pack(anchor="w",pady=(2,16))
         official=ttk.LabelFrame(f,text="SokuMatch 開発・お知らせ",padding=6)
         official.pack(fill="x",pady=(0,12))
         ttk.Button(official,text="公式サイト",command=lambda:webbrowser.open("https://sokumatch-official.vercel.app")).pack(side="left",padx=(0,8))
@@ -191,6 +192,8 @@ class Launcher:
         compat=ttk.Checkbutton(f,text="SWRSToys互換直接起動（旧INI方式のみ・JSON環境では無効）",variable=self.compat_force);compat.pack(anchor="w");self.controls.append(compat)
         safe=ttk.Checkbutton(f,text="今回のみ既存登録MODを除外（切り分け）",variable=self.safe_mode);safe.pack(anchor="w");self.controls.append(safe)
         ttk.Button(f,text="MOD構成を診断（起動しない）",command=self.mod_preflight).pack(anchor="w")
+        mod_edit=ttk.Button(f,text="MODのオン・オフを保存（SokuModLoader）",command=self.edit_mod_settings)
+        mod_edit.pack(anchor="w");self.controls.append(mod_edit)
         self.game.trace_add("write",lambda *_:self.refresh_mod_status())
         self.refresh_mod_status()
         try:mode=load_mode(DISPLAY_PATH)
@@ -217,23 +220,28 @@ class Launcher:
         auto=ttk.Checkbutton(f,text="ディレイ自動調整",variable=self.auto);auto.pack(anchor="w");self.controls.append(auto)
         self.integration_config=None
         self.lan_error=False
-        from .lan_room import load_invite
-        try:
-            if LAN_REFERENCE.exists() and json.loads(LAN_REFERENCE.read_text(encoding="utf-8")).get("schema")=="sokurank-invited-internet-v1":
-                from .internet_room import load_invite as load_online
-                self.integration_config=load_online(LAN_REFERENCE)
-            else:self.integration_config=load_invite(LAN_REFERENCE)
-        except Exception:
-            self.lan_error=True
-            if direct and LAN_REFERENCE.is_file():
-                # Broken registration remains online (never demo); allow repair inside game.
-                self.integration_config={"invite_reference":str(LAN_REFERENCE.resolve()),"name":"未確認","force_relay":True}
-                self.lan_error=False
-        self.lan=tk.BooleanVar(value=LAN_REFERENCE.exists() or self.lan_error)
-        if self.lan_error:self.status.set("Discordに再ログインしてください。")
-        elif self.integration_config:self.status.set("オンライン登録済み: "+self.integration_config["name"])
-        lan=ttk.Checkbutton(f,text="ネット対戦自動接続",variable=self.lan);lan.pack(anchor="w");self.controls.append(lan)
-        public=ttk.Button(f,text="限定テスト招待を選択" if RANKED_TEST_MODE else "Discordでログイン",command=self.join_online);public.pack(anchor="w");self.controls.append(public)
+        if MOD_COMPAT_TEST:
+            self.lan=tk.BooleanVar(value=False)
+            self.status.set("検証用の天則フォルダーを指定してください。オンライン機能は無効です。")
+            official.pack_forget();privacy.pack_forget();ap.pack_forget();tsk.pack_forget()
+        else:
+            from .lan_room import load_invite
+            try:
+                if LAN_REFERENCE.exists() and json.loads(LAN_REFERENCE.read_text(encoding="utf-8")).get("schema")=="sokurank-invited-internet-v1":
+                    from .internet_room import load_invite as load_online
+                    self.integration_config=load_online(LAN_REFERENCE)
+                else:self.integration_config=load_invite(LAN_REFERENCE)
+            except Exception:
+                self.lan_error=True
+                if direct and LAN_REFERENCE.is_file():
+                    # Broken registration remains online (never demo); allow repair inside game.
+                    self.integration_config={"invite_reference":str(LAN_REFERENCE.resolve()),"name":"未確認","force_relay":True}
+                    self.lan_error=False
+            self.lan=tk.BooleanVar(value=LAN_REFERENCE.exists() or self.lan_error)
+            if self.lan_error:self.status.set("Discordに再ログインしてください。")
+            elif self.integration_config:self.status.set("オンライン登録済み: "+self.integration_config["name"])
+            lan=ttk.Checkbutton(f,text="ネット対戦自動接続",variable=self.lan);lan.pack(anchor="w");self.controls.append(lan)
+            public=ttk.Button(f,text="限定テスト招待を選択" if RANKED_TEST_MODE else "Discordでログイン",command=self.join_online);public.pack(anchor="w");self.controls.append(public)
         self.host_ready_button=ttk.Button(f,text="ホスト待受を目視確認・相手の接続を許可",command=self.confirm_host_waiting)
         self.host_ready_button.pack(anchor="w");self.host_ready_button.state(["disabled"])
         self.rematch_button=ttk.Button(f,text="再戦を希望する",command=lambda:self.rematch_action("rematch"))
@@ -245,6 +253,14 @@ class Launcher:
         ttk.Label(self.recovery_frame,textvariable=self.recovery_status,wraplength=480).pack(anchor="w")
         self.restart_retry_button=ttk.Button(self.recovery_frame,text="再起動して再戦する",command=self.restart_retry)
         self.restart_retry_button.pack(anchor="w")
+        self.ranked_choice_context=None
+        self.ranked_choice_text=tk.StringVar(value="")
+        self.ranked_choice_frame=ttk.LabelFrame(f,text="ランクセット（限定テスト）",padding=8)
+        ttk.Label(self.ranked_choice_frame,textvariable=self.ranked_choice_text,wraplength=480).pack(anchor="w")
+        self.ranked_continue=ttk.Button(self.ranked_choice_frame,text="次の試合に同意",command=lambda:self.ranked_choice_action("continue"))
+        self.ranked_continue.pack(side="left",padx=4)
+        self.ranked_end=ttk.Button(self.ranked_choice_frame,text="ここで終了",command=lambda:self.ranked_choice_action("end"))
+        self.ranked_end.pack(side="left",padx=4)
         self.next_button=ttk.Button(f,text="次の対戦を検索",command=lambda:self.rematch_action("next"));self.next_button.pack(anchor="w");self.next_button.state(["disabled"])
         self.auto_button=ttk.Button(f,text="自動再検索 OFF",command=self.toggle_auto);self.auto_button.pack(anchor="w");self.auto_button.state(["disabled"])
         buttons=ttk.Frame(f);buttons.pack(fill="x",pady=15)
@@ -259,7 +275,8 @@ class Launcher:
         self.force_button=ttk.Button(diag,text="応答なし：終了する",command=self.force_stop);self.force_button.pack(side="right");self.force_button.state(["disabled"])
         self.retry_button=ttk.Button(f,text="中断対戦の復旧・再戦予約",command=self.retry_interrupted);self.retry_button.pack(anchor="w");self.retry_button.state(["disabled"])
         self.update_button=ttk.Button(f,text="更新を確認",command=lambda:self.check_updates(manual=True));self.update_button.pack(anchor="w",pady=(0,8))
-        if (PACKAGE/"previous-release.json").is_file():ttk.Button(f,text="前のバージョンを起動",command=self.rollback_update).pack(anchor="w")
+        if MOD_COMPAT_TEST:self.update_button.pack_forget();self.retry_button.pack_forget()
+        if not MOD_COMPAT_TEST and (PACKAGE/"previous-release.json").is_file():ttk.Button(f,text="前のバージョンを起動",command=self.rollback_update).pack(anchor="w")
         ttk.Label(f,textvariable=self.status,wraplength=500).pack(anchor="w")
         ttk.Label(f,textvariable=self.startup_probe_status,wraplength=500).pack(anchor="w")
         ttk.Label(f,textvariable=self.transport_status,wraplength=500).pack(anchor="w")
@@ -271,7 +288,7 @@ class Launcher:
             root.after(200,self.scan_recovery)
             if getattr(sys,"frozen",False) and (PACKAGE/"update-config.json").is_file():root.after(1500,lambda:self.check_updates())
     def delete_account(self):
-        if RANKED_TEST_MODE:
+        if MOD_COMPAT_TEST or RANKED_TEST_MODE:
             messagebox.showinfo("限定テスト","正式アカウントの操作はできません。");return
         from .discord_account import delete_account,prompt
         if self.process or self.update_busy or getattr(self,"auth_busy",False):
@@ -285,6 +302,7 @@ class Launcher:
             prompt(self.root,"削除確認",str(exc) if isinstance(exc,AccountError) else "削除を確認できません。通信を確認してください。",cancel=False)
         finally:self.auth_busy=False
     def join_online(self,force=True):
+        if MOD_COMPAT_TEST:return False
         if RANKED_TEST_MODE:
             from .internet_room import load_invite,parse_invite,remember_invite
             from .lan_room import bounded
@@ -322,6 +340,7 @@ class Launcher:
         finally:self.auth_busy=False
         return False
     def startup_update(self):
+        if MOD_COMPAT_TEST:return
         # Before OAuth or th123 launch, no game/session is active.
         import queue
         from .public_release import startup
@@ -405,6 +424,55 @@ class Launcher:
         self.swt.set(mode in ("swrstoys","modloader"))
         self.auto_mode_status.set("起動方式: "+({"modloader":"SokuModLoader / JSON専用","swrstoys":"既存SWRSToys / MOD併用","standalone":"SokuMatch単独"}[mode])+"（自動判定）")
         return mode
+    def edit_mod_settings(self):
+        if self.update_busy or self.recovery_busy or self.process is not None or self.finalizing:return
+        from .modloader import editable_settings,save_editable_settings
+        from .ini_repair import confirm_restore
+        try:
+            assert_game_stopped()
+            recover_direct(CONFIG/"sessions",resolve_conflict=confirm_restore)
+            game=validate_game(self.game.get())
+            if self.select_launch_mode()!="modloader":raise ValueError("SokuModLoaderのJSON環境のみ対応しています。")
+            original,values=editable_settings(game.parent,stopped=assert_game_stopped)
+        except (OSError,ValueError,TypeError) as exc:
+            messagebox.showwarning("MOD設定",str(exc));return
+        class Editor(simpledialog.Dialog):
+            def body(dialog,master):
+                ttk.Label(master,text="天則・他のMOD設定ツールは終了したままにしてください。\n保存すると元のModLoaderSettings.jsonの有効/無効だけを変更します。",wraplength=590).pack(anchor="w",pady=6)
+                frame=ttk.Frame(master);frame.pack(fill="both",expand=True)
+                dialog.table=ttk.Treeview(frame,columns=("file","enabled"),show="headings",selectmode="extended",height=13)
+                dialog.table.heading("file",text="登録MOD");dialog.table.column("file",width=460)
+                dialog.table.heading("enabled",text="状態");dialog.table.column("enabled",width=75)
+                bar=ttk.Scrollbar(frame,orient="vertical",command=dialog.table.yview)
+                dialog.table.configure(yscrollcommand=bar.set);bar.pack(side="right",fill="y");dialog.table.pack(fill="both",expand=True)
+                dialog.keys=list(values);dialog.enabled=dict(values)
+                for i,key in enumerate(dialog.keys):dialog.table.insert("","end",iid=str(i),values=(key,"ON" if values[key] else "OFF"))
+                def toggle(state):
+                    for item in dialog.table.selection():
+                        key=dialog.keys[int(item)];dialog.enabled[key]=state
+                        dialog.table.item(item,values=(key,"ON" if state else "OFF"))
+                buttons=ttk.Frame(master);buttons.pack(pady=6)
+                ttk.Button(buttons,text="選択をON",command=lambda:toggle(True)).pack(side="left",padx=4)
+                ttk.Button(buttons,text="選択をOFF",command=lambda:toggle(False)).pack(side="left",padx=4)
+                return dialog.table
+            def buttonbox(dialog):
+                buttons=ttk.Frame(dialog);buttons.pack(pady=6)
+                ttk.Button(buttons,text="保存",command=dialog.ok).pack(side="left",padx=5)
+                cancel=ttk.Button(buttons,text="キャンセル",command=dialog.cancel);cancel.pack(side="left",padx=5)
+                dialog.bind("<Escape>",dialog.cancel);dialog.after_idle(cancel.focus_set)
+            def validate(dialog):
+                return dialog.enabled==values or messagebox.askyesno("MOD設定の保存","変更した有効/無効を今後の通常起動にも反映します。\n元のJSONはバックアップします。続けますか？",parent=dialog,default="no")
+            def apply(dialog):dialog.result=dialog.enabled
+        chosen=Editor(self.root,title="SokuModLoader MOD設定").result
+        if chosen is None:return
+        try:
+            if validate_game(self.game.get())!=game:raise ValueError("ゲームの場所が変更されました。")
+            backup=save_editable_settings(game.parent,original,chosen,CONFIG/"mod-settings-backups",stopped=assert_game_stopped)
+            if backup:
+                self.refresh_mod_status()
+                messagebox.showinfo("MOD設定","保存しました。次回の起動に反映されます。\n一括除外をOFFにして確認してください。")
+        except (OSError,ValueError,TypeError) as exc:messagebox.showwarning("MOD設定",str(exc))
+
     def mod_preflight(self):
         from .mod_plan import preflight
         try:self.select_launch_mode()
@@ -433,7 +501,7 @@ class Launcher:
             except (OSError,ValueError):messagebox.showwarning("診断保存","保存できませんでした。",parent=dlg)
         ttk.Button(dlg,text="診断JSONを保存",command=export).pack(anchor="e",padx=10,pady=8)
     def rollback_update(self):
-        if RANKED_TEST_MODE:return
+        if MOD_COMPAT_TEST or RANKED_TEST_MODE:return
         if self.update_busy or self.recovery_busy or self.process is not None:return
         from .updater import rollback_target
         try:
@@ -442,7 +510,7 @@ class Launcher:
                 subprocess.Popen([str(old/"SokuMatch.exe")],cwd=str(old));self.root.destroy()
         except (OSError,ValueError,TypeError,KeyError):messagebox.showerror("旧版","旧版の検証または起動に失敗しました。現在の版は変更されていません。")
     def check_updates(self,manual=False):
-        if RANKED_TEST_MODE:return
+        if MOD_COMPAT_TEST or RANKED_TEST_MODE:return
         from .public_release import startup
         import queue
         if self.update_busy or self.recovery_busy or self.process is not None:return
@@ -505,7 +573,11 @@ class Launcher:
             if not messagebox.askyesno("再起動して再戦","双方の再戦承認を確認しました。\n再起動予約後、天則をご自身で終了してください。\n新しいゲームを起動してネットワーク画面へ進むと再戦準備を行います。"):return
             if self.rematch_action("restart_retry"):self.restart_mid=d["match_id"]
         except (OSError,ValueError,KeyError,configparser.Error):return
-    def rematch_action(self,action):
+    def ranked_choice_action(self,choice):
+        if not RANKED_TEST_MODE or not self.ranked_choice_context:return
+        mid,index=self.ranked_choice_context
+        self.rematch_action(f"ranked_choice_{choice}_{index}",expected_match=mid)
+    def rematch_action(self,action,expected_match=None):
         import configparser,tempfile
         if not self.session or not self.process or self.process.poll() is not None:return
         folder=self.session/"sokurank";p=configparser.ConfigParser(interpolation=None)
@@ -513,6 +585,11 @@ class Launcher:
         try:
             p.read(folder/"integration-status.ini",encoding="utf-16")
             state=p["Integration"]["state"];status=p["Integration"]["rematch"]
+            if action.startswith("ranked_choice_"):
+                if not RANKED_TEST_MODE or not expected_match or p.get("Integration","match_id",fallback="")!=expected_match:return
+                if p.get("Integration","ranked_choice_pending",fallback="0")!="1" or p.get("Integration","coordinator",fallback="")!="ready":return
+                if not -2<=time.time()-p.getint("Integration","updated_at",fallback=0)<=10:return
+                if action.rsplit("_",1)[1]!=p.get("Integration","ranked_choice_index",fallback=""):return
             eligible=state=="complete" or (state=="disputed" and p.get("Integration","terminal_reason",fallback="") in ("desync_reported","game_interrupted"))
             if action=="report_desync" and state not in ("connected","dispatched"):return
             if action=="auto_on" and not(state in ("complete","idle") and p.get("Integration","continuous",fallback="0")=="1"):return
@@ -627,6 +704,7 @@ class Launcher:
         try:self.forced_stop=True;self.process.terminate()
         except OSError as exc:self.forced_stop=False;messagebox.showwarning("終了",str(exc))
     def retry_interrupted(self):
+        if MOD_COMPAT_TEST:return
         if self.recovery_busy or self.process is not None:return
         dest=self.last_session or self.session
         if not dest or not (dest/"sokurank/interruption-report.json").is_file():return
@@ -651,6 +729,9 @@ class Launcher:
         self.root.after(100,check)
     def launch(self):
         if getattr(self,"auth_busy",False) or self.update_busy or self.recovery_busy or self.finalizing or self.process is not None:return
+        if MOD_COMPAT_TEST:
+            self.lan.set(False);self.integration_config=None;self.lan_error=False
+            if not messagebox.askyesno("MOD併用テスト","天則の検証用コピーを選択していますか？\n通常のネット対戦・実対戦は行わずF8/F9とMOD設定だけを確認してください。",default="no"):return
         if RANKED_TEST_MODE and not self.join_online(False):return
         if not RANKED_TEST_MODE and not self.direct and self.lan.get() and not self.join_online(False):return
         if self.lan.get() and (self.lan_error or not self.integration_config):
@@ -910,7 +991,7 @@ class Launcher:
             if action=="maintenance_borderless" and self.windowresizer_active:
                 cancel("blocked");return
             status("dialog")
-            if action=="maintenance_invite" or (RANKED_TEST_MODE and action=="maintenance_logout"):cancel("blocked");return
+            if action=="maintenance_invite" or ((RANKED_TEST_MODE or MOD_COMPAT_TEST) and action=="maintenance_logout"):cancel("blocked");return
             elif action=="maintenance_logout":
                 if not messagebox.askyesno("ログアウト","このPCからログアウトし、再起動後はデモモードにしますか？\nサーバーのアカウント・戦績は削除しません。",default="no"):
                     cancel("cancelled");return
@@ -928,7 +1009,7 @@ class Launcher:
         ref=getattr(self,"maintenance_ref",None)
         try:
             if not action or not m.can_commit(dest/"sokurank",code,timed_out,failed,self.forced_stop):return False
-            if action=="maintenance_invite":return False
+            if action=="maintenance_invite" or (MOD_COMPAT_TEST and action=="maintenance_logout"):return False
             elif action=="maintenance_logout":
                 from .discord_account import device
                 device().unlink(missing_ok=True)
@@ -1036,6 +1117,29 @@ class Launcher:
             detector=p.get("Integration","desync_detector",fallback="unavailable")
             remaining=p.get("Integration","rematch_remaining",fallback="0")
             mid=p.get("Integration","match_id",fallback="-")
+            pending=RANKED_TEST_MODE and coord=="ready" and p.get("Integration","ranked_choice_pending",fallback="0")=="1"
+            return_pending=RANKED_TEST_MODE and p.get("Integration","ranked_return_pending",fallback="0")=="1"
+            index=p.getint("Integration","ranked_choice_index",fallback=0)
+            if pending and index in (1,2) and mid!="-":
+                self.ranked_choice_context=(mid,index)
+                own_choice="同意済み" if p.get("Integration","ranked_choice_own",fallback="none")=="continue" else "未選択"
+                peer_choice="同意済み" if p.get("Integration","ranked_choice_peer",fallback="none")=="continue" else "未選択"
+                self.ranked_choice_text.set(f"セット {p.get('Integration','ranked_set_own')} - {p.get('Integration','ranked_set_peer')} ｜ 残り {p.get('Integration','ranked_choice_remaining')} 秒\n自分：{own_choice} ／ 相手：{peer_choice}\n双方が同意するまでゲーム側で再戦しないでください。")
+                self.ranked_continue.state(["disabled" if p.get("Integration","ranked_choice_own",fallback="none")=="continue" else "!disabled"])
+                self.ranked_end.state(["!disabled"])
+                if not self.ranked_choice_frame.winfo_ismapped():self.ranked_choice_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
+            elif RANKED_TEST_MODE and coord=="ready" and p.get("Integration","ranked_choice_ready",fallback="0")=="1":
+                self.ranked_choice_context=None
+                self.ranked_choice_text.set("双方が同意しました。ゲーム側で再戦を選択できます。")
+                self.ranked_continue.state(["disabled"]);self.ranked_end.state(["disabled"])
+                if not self.ranked_choice_frame.winfo_ismapped():self.ranked_choice_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
+            elif return_pending:
+                self.ranked_choice_context=None
+                self.ranked_choice_text.set("セット終了。ゲームのネット対戦メニューへ戻ってください。")
+                self.ranked_continue.state(["disabled"]);self.ranked_end.state(["disabled"])
+                if not self.ranked_choice_frame.winfo_ismapped():self.ranked_choice_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
+            else:
+                self.ranked_choice_context=None;self.ranked_choice_frame.pack_forget()
             if self.restart_mid and (mid!=self.restart_mid or rematch!="restart"):self.restart_mid=None
             if reason in ("desync_reported","game_interrupted") or stage=="reporting" or stage=="waiting_peer_session":
                 if not self.recovery_frame.winfo_ismapped():self.recovery_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
@@ -1062,6 +1166,7 @@ class Launcher:
         except (OSError,ValueError,configparser.Error):
             ready=False;state="";rematch="unavailable";continuous=False;auto=False;rearm=False;eligible=False
             self.restart_retry_button.state(["disabled"])
+            self.ranked_choice_context=None;self.ranked_choice_frame.pack_forget()
         self.host_ready_button.state(["!disabled" if ready else "disabled"])
         self.rematch_button.state(["!disabled" if eligible and rematch in ("available","invited") else "disabled"])
         self.cancel_rematch_button.state(["!disabled" if state=="waiting_rematch" or ((eligible or state in ("rearming","restart_required")) and rematch in ("waiting","restart","invited")) else "disabled"])
@@ -1144,7 +1249,7 @@ class Launcher:
             if failed:self.status.set("終了時の保存に失敗しました。専用セッションの終了診断を確認してください。")
             elif info.get("kind") not in (None,"normal_exit"):
                 self.status.set(f"天則終了: {info.get('kind')} {info.get('hex') or ''}。診断ログを保存しました。")
-            else:self.status.set("ゲーム終了。ログは userdata/sessions に保存されます。")
+            else:self.status.set("ゲーム終了。ログはテスト版の専用userdata内に保存されます。")
             if restart:self.root.after(100,self.restart_after_exit)
         except Exception as exc:
             failed=True;restart=False
@@ -1169,7 +1274,7 @@ class Launcher:
 
 def main():
     root=tk.Tk()
-    direct=getattr(sys,"frozen",False) and "--setup" not in sys.argv[1:]
+    direct=getattr(sys,"frozen",False) and "--setup" not in sys.argv[1:] and not RANKED_TEST_MODE and not MOD_COMPAT_TEST
     if direct:root.withdraw()
     lock=None
     launcher=None

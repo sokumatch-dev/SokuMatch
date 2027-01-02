@@ -219,6 +219,15 @@ class Bridge:
                       observed_candidate_sent=int(bool(getattr(self,"candidate_sent",False))),
                       own_result_confirmed=int(bool(d.get("own_result_confirmed"))),
                       ranked_return_pending=int(bool(d.get("ranked_return_pending"))))
+        if getattr(self,"ranked_test_environment",False) and d.get("ranked_choice_protocol"):
+            values.update(ranked_choice_pending=int(bool(d.get("ranked_choice_pending"))),
+                          ranked_choice_index=d.get("series_index",0),
+                          ranked_choice_ready=int(bool(d.get("ranked_choice_ready"))),
+                          ranked_choice_own=d.get("ranked_choice_own","none"),
+                          ranked_choice_peer=d.get("ranked_choice_peer","none"),
+                          ranked_choice_remaining=d.get("ranked_choice_remaining",0),
+                          ranked_set_own=d.get("ranked_set_own",0),
+                          ranked_set_peer=d.get("ranked_set_peer",0))
         values["search_duration"]=f"{queued//60:02d}:{queued%60:02d}"
         if self.coordinator=="ready":
             self.rank_stats=rank_fields(d.get("rank_stats")) or getattr(self,"rank_stats",{})
@@ -459,7 +468,25 @@ class Bridge:
             self.write_status()
         marker.unlink(missing_ok=True)
 
+    def ranked_choice_command(self,action,match_id):
+        # Match AND round from the displayed snapshot; never apply an old click
+        # to the next game. The server authenticates the role/ticket again.
+        if not getattr(self,"ranked_test_environment",False) or not self.ticket or not self.ack or match_id!=self.mid:
+            raise MatchError("invalid ranked trial action")
+        choice,index=action.removeprefix("ranked_choice_").split("_")
+        index=int(index)
+        d=self.lobby.details(self.token,self.mid);self.details=d
+        if d.get("state")!="playing" or not d.get("ranked_choice_pending") or d.get("series_index")!=index:
+            raise MatchError("stale ranked choice")
+        # If the native game already started, never authorize it retroactively.
+        if choice=="continue" and (self.native_root_returned() or self.read_evidence("bound-start.json",index)):
+            choice="end"
+        self.auto_search=False
+        self.lobby.series_choice(self.token,self.mid,self.ticket.request_id,index,choice)
+        self.tick()
     def command(self,action,match_id):
+        if action in ("ranked_choice_continue_1","ranked_choice_continue_2","ranked_choice_end_1","ranked_choice_end_2"):
+            return self.ranked_choice_command(action,match_id)
         from .maintenance import ACTIONS,online_idle,grant
         if action in ACTIONS:
             if self.mid and self.lan and self.state in ("complete","cancelled","expired"):
@@ -610,6 +637,16 @@ class Bridge:
                 self.state="connected";self.message="ranked_set_finished_return"
                 if self.native_root_returned():
                     self.lobby.series_depart(self.token,self.mid,self.ticket.request_id,d["series_index"])
+                self.write_status();return
+            if d.get("ranked_choice_pending") and d["state"]=="playing":
+                self.auto_search=False;self.state="connected";self.message="ranked_choice_wait"
+                index=d["series_index"]
+                if self.native_root_returned():
+                    self.lobby.series_depart(self.token,self.mid,self.ticket.request_id,index)
+                elif self.read_evidence("bound-start.json",index):
+                    # Native replay started before the coordinator authorized it.
+                    # Preserve prior results and request a normal menu return.
+                    self.lobby.series_choice(self.token,self.mid,self.ticket.request_id,index,"end")
                 self.write_status();return
             if self.tunnel and self.tunnel.stop.is_set() and self.fail_preflight_transport(d):return
             if self.internet and self.transport_pending and d["state"]=="offered":
@@ -799,7 +836,7 @@ class Bridge:
                         elif getattr(self,"series_index",0):
                             previous=self.series_index-1
                             last=self.read_evidence("bound-candidate.json",previous) or {}
-                            self.state="connected";self.message="awaiting_native_return"
+                            self.state="connected";self.message="ranked_choice_ready" if d.get("ranked_choice_ready") else "awaiting_native_return"
                             if self.observed_return(last,"complete_candidate",previous):
                                 self.lobby.series_end(self.token,self.mid,self.ticket.request_id,self.series_index)
                             self.write_status();return

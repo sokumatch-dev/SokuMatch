@@ -481,7 +481,7 @@ class LanLobby(IntegrationLobby):
             d["result_protocol"]=2
             return d
 
-METHODS={"host_check":0,"join_network":5,"join_friend":1,"join_with_preferences":2,"series_confirm":4,"series_end":3,"series_depart":3,"join_v2":1,"rematch_resume_v2":0,"confirm_result":2,"report_game_exit":2,"rematch_depart":1,"report_giuroll_desync":2,"report_desync":2,"transport_ready":3,"route_reprobe":1,"route_preference":2,"route_accept":2,"route_probe":3,"route_report":2,"route_fallback":1,"profile":0,"poll":0,"cancel_queue":0,"details":1,"echo_ready":1,"submit_probe":2,"respond":2,"reserve":1,"native_ack":2,"host_observed":2,"abort":1,"stop":1,"candidate":2,"battle_start":2,"abort_observed":2,"rematch_vote":1,"rematch_cancel":1,"dashboard":0}
+METHODS={"series_choice":4,"host_check":0,"join_network":5,"join_friend":1,"join_with_preferences":2,"series_confirm":4,"series_end":3,"series_depart":3,"join_v2":1,"rematch_resume_v2":0,"confirm_result":2,"report_game_exit":2,"rematch_depart":1,"report_giuroll_desync":2,"report_desync":2,"transport_ready":3,"route_reprobe":1,"route_preference":2,"route_accept":2,"route_probe":3,"route_report":2,"route_fallback":1,"profile":0,"poll":0,"cancel_queue":0,"details":1,"echo_ready":1,"submit_probe":2,"respond":2,"reserve":1,"native_ack":2,"host_observed":2,"abort":1,"stop":1,"candidate":2,"battle_start":2,"abort_observed":2,"rematch_vote":1,"rematch_cancel":1,"dashboard":0}
 def make_server(folder,host,port,cert,key,*,lobby_class=LanLobby,internet=False,oauth=None,activity=None):
     if internet:
         import ipaddress
@@ -564,7 +564,7 @@ class ClientVersionMismatch(MatchError):pass
 class CoordinatorUnavailable(OSError):
     def __init__(self,method):
         super().__init__("coordinator unavailable")
-        self.retry_safe=method in ("series_confirm","series_end","series_depart","details","poll","profile","dashboard","battle_start","candidate","confirm_result","reserve","native_ack","host_observed","report_game_exit","report_giuroll_desync","rematch_resume","rematch_resume_v2","transport_ready","route_preference","route_report","route_fallback","echo_ready","route_probe","route_reprobe")
+        self.retry_safe=method in ("series_choice","series_confirm","series_end","series_depart","details","poll","profile","dashboard","battle_start","candidate","confirm_result","reserve","native_ack","host_observed","report_game_exit","report_giuroll_desync","rematch_resume","rematch_resume_v2","transport_ready","route_preference","route_report","route_fallback","echo_ready","route_probe","route_reprobe")
 class LanClient:
     def __init__(self,cfg):
         self.cfg=cfg;private_ipv4(cfg["server_ip"]);private_ipv4(cfg["local_ip"]);port_number(cfg["server_port"])

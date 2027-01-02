@@ -1,3 +1,16 @@
+【v1.0.12 OIOverlay / MOD設定 専用テスト】
+このZIPは正式版ではありません。SokuMatchのオンライン接続・Discord・自動更新を無効化したローカルデモ専用です。
+1. 正式版を終了し、前回の復元確認を完了してから、天則フォルダーを別の場所に手動でコピーしてください（既存MODも含む）。
+2. ZIPを新しいフォルダーに全展開しSokuMatch.exeを起動。コピーした天則のth123.exeを指定します。
+3. 「今回のみ既存登録MODを除外」はOFF。OIOverlayとScoreTransferの両方をONにしてゲームを起動します。
+4. ネットワーク画面でゲームを選択状態にしてF8、F9、OIOverlayのIP入力欄を確認します。実対戦・IP接続は不要です。
+5. 天則を通常終了。SETUPの「MODのオン・オフを保存（SokuModLoader）」でOIOverlayのみOFF、ScoreTransferはONのまま保存。起動して確認します。
+6. 通常終了して再度SETUPを開き、状態が保持されるか、外部変更ダイアログが繰り返されないか確認。OIOverlayをONへ戻し再確認します。
+7. 各条件で「Windows実機テスト・診断出力」からJSON保存。可能なら「MOD構成を診断（起動しない）」のJSONも保存。別名で共有してください。
+   生ログが必要な場合は userdata-mod-compat-test/sessions 内にあります。画像・生ログはローカルパス等を確認してから共有してください。
+ゲーム本体・既存MODは同梱しません。SokuMatch以外のMOD独自通信は制御しません。実対戦は行わないでください。
+通常利用は正式版v1.0.11を引き続きお使いください。
+
 SokuMatch　困ったときは
 ========================
 English: Troubleshooting.en.txt / 简体中文: Troubleshooting.zh-CN.txt
@@ -140,3 +153,12 @@ A. 通信設定 → 表示言語から日本語 / English / 简体中文を選�
 【v1.0.11 開発候補】結果報告不足の試合はレートに反映されません。
 対戦後のメニュー復帰に失敗した場合は、次回募集前にネット対戦メニューへ戻ってください。
 通信診断から共有用ログを保存してください。生ログや認証情報は送らないでください。
+
+
+■ SokuModLoaderのMODオン・オフが戻る場合（v1.0.12 開発候補）
+天則・他のMOD設定ツールを終了してから、SETUPの「MODのオン・オフを保存（SokuModLoader）」で登録MODを選択し、保存できます。
+この操作は元のModLoaderSettings.jsonの有効/無効だけを変更し、変更前のJSONをuserdata/mod-settings-backupsに保存します。
+過去のSokuMatch一時登録は編集対象外です。生成INIやDLLは編集しません。保存後は一括除外をOFFにして起動してください。
+メニュー競合候補は少数ずつOFFにして比較してください。設定復旧が必要な場合は先に復旧を完了してください。
+F8/F9の異常時には診断出力とmodule-check.jsonを取得し、認証情報・元のJSON・INI全体は送信しないでください。
+OIOverlayとの併用時は、EndSceneが経由されない場合にPresent描画へ切り替える候補を追加しました。実機で未確認です。診断のroute、present_calls、present_fallback_callsを確認します。競合するフックは強制上書きしません。

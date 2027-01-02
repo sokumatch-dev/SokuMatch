@@ -27,7 +27,7 @@ class DiagnosticTest(unittest.TestCase):
             self.assertTrue(service_request(s))
             self.assertFalse(r.exists())
             raw=(s/"diagnostic-share.json").read_text()
-            self.assertEqual(json.loads(raw)["version"],"1.0.11")
+            self.assertEqual(json.loads(raw)["version"],"1.0.12")
             for forbidden in ("secret_token","private_id","private_name","192.0.2.1",tmp):
                 self.assertNotIn(forbidden,raw)
             self.assertIn("status=saved",(f/"diagnostic-export-status.ini").read_text(encoding="utf-16"))

@@ -170,3 +170,12 @@ The shareable diagnostic JSON includes route decisions and per-route UDP
 send/receive counters and excludes IP, authentication and game data.
 
 V1.0.11 DEVELOPMENT CANDIDATE: A game with incomplete result reports does not affect rating. Return to the network menu before searching again. Save the shareable report under Connection Diagnostics; do not share raw logs or credentials.
+
+
+■ SokuModLoader settings revert (v1.0.12 development candidate)
+Close the game and all other mod configuration tools. In SETUP, choose 「MODのオン・オフを保存（SokuModLoader）」 (Save mod enable/disable settings), select registered mods and save.
+This changes only enabled flags in the original ModLoaderSettings.json and backs up the original under userdata/mod-settings-backups.
+Previous temporary SokuMatch registrations are not editable. The generated INI and DLLs are not edited. Turn off the all-mod exclusion option before testing.
+Disable suspected mods in small groups to compare. Complete any pending configuration recovery first.
+For F8/F9 issues, export the trial diagnostic and module-check.json; do not send credentials or the complete original JSON/INI.
+For OIOverlay coexistence, an experimental Present rendering fallback is available when EndScene is bypassed. Real-game validation is pending. Diagnostics include route, present_calls and present_fallback_calls. Competing hooks are not forcibly replaced.
