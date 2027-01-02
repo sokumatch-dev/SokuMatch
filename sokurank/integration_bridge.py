@@ -81,6 +81,7 @@ class Bridge:
             self.host_detector=host_detector or HostReady(folder,process.pid if process else -1)
         else:self.lobby=IntegrationLobby(config["lobby"])
         self.series_index=0
+        self.ranked_route_retry_at=0
         self.candidate_sent=False;self.start_sent=False;self.abort_sent=False
         self.recovered=False;self.recovery_path=None;self.recovery_mid=None
         self.desync_signal="unavailable";self.desync_sent=False;self.candidate_seen=None
@@ -220,12 +221,16 @@ class Bridge:
                       own_result_confirmed=int(bool(d.get("own_result_confirmed"))),
                       ranked_return_pending=int(bool(d.get("ranked_return_pending"))))
         if getattr(self,"ranked_test_environment",False) and d.get("ranked_choice_protocol"):
-            values.update(ranked_choice_pending=int(bool(d.get("ranked_choice_pending"))),
+            values.update(ranked_choice_ticket=self.ticket.request_id if self.ticket and self.ack else "-",
+                          ranked_choice_pending=int(bool(d.get("ranked_choice_pending"))),
                           ranked_choice_index=d.get("series_index",0),
                           ranked_choice_ready=int(bool(d.get("ranked_choice_ready"))),
                           ranked_choice_own=d.get("ranked_choice_own","none"),
                           ranked_choice_peer=d.get("ranked_choice_peer","none"),
                           ranked_choice_remaining=d.get("ranked_choice_remaining",0),
+                          ranked_return_own=int(bool(d.get("ranked_return_own"))),
+                          ranked_return_peer=int(bool(d.get("ranked_return_peer"))),
+                          ranked_return_remaining=d.get("ranked_return_remaining",0),
                           ranked_set_own=d.get("ranked_set_own",0),
                           ranked_set_peer=d.get("ranked_set_peer",0))
         values["search_duration"]=f"{queued//60:02d}:{queued%60:02d}"
@@ -382,6 +387,7 @@ class Bridge:
         if action!="rematch":self.finish_recovery()
         self.close_echo();self.close_tunnel();self.mid=None;self.details=None;self.probe=None;self.ticket=None
         self.series_index=0
+        self.ranked_route_retry_at=0
         self.result_delivery=ResultDelivery()
         self.ack=self.sent=self.used=self.start_sent=self.candidate_sent=self.abort_sent=False
         self.desync_signal="unavailable";self.desync_sent=False;self.candidate_seen=None
@@ -468,6 +474,29 @@ class Bridge:
             self.write_status()
         marker.unlink(missing_ok=True)
 
+    def reconcile_ranked_wait_route(self,d):
+        """Continue synchronizing P2P -> relay while waiting for consent/return.
+        The wait branches don't enter the normal transport reconciliation below.
+        Do not close the tunnel or invent a match result when transport is lost.
+        """
+        tunnel=self.tunnel
+        if (not self.internet or not tunnel or tunnel.stop.is_set() or d.get("state")!="playing" or
+                not any(d.get(k) for k in ("ranked_choice_pending","ranked_choice_ready","ranked_return_pending"))):
+            return d
+        if d.get("route")=="direct" and tunnel.fell_back:
+            now=time.monotonic()
+            if now>=getattr(self,"ranked_route_retry_at",0):
+                self.ranked_route_retry_at=now+2
+                try:self.lobby.route_fallback(self.token,self.mid)
+                except MatchError:
+                    # May have raced the peer's return or a deadline. Check
+                    # the actual server state instead of killing the bridge.
+                    pass
+                d=self.lobby.details(self.token,self.mid);self.details=d
+        if d.get("state")=="playing" and d.get("route")=="relay" and tunnel.route=="direct":
+            tunnel.fallback()
+        return d
+
     def ranked_choice_command(self,action,match_id):
         # Match AND round from the displayed snapshot; never apply an old click
         # to the next game. The server authenticates the role/ticket again.
@@ -476,10 +505,16 @@ class Bridge:
         choice,index=action.removeprefix("ranked_choice_").split("_")
         index=int(index)
         d=self.lobby.details(self.token,self.mid);self.details=d
-        if d.get("state")!="playing" or not d.get("ranked_choice_pending") or d.get("series_index")!=index:
+        if (d.get("state")!="playing" or d.get("series_index")!=index or
+                not (d.get("ranked_choice_pending") or (choice=="end" and d.get("ranked_choice_ready")))):
             raise MatchError("stale ranked choice")
         # If the native game already started, never authorize it retroactively.
-        if choice=="continue" and (self.native_root_returned() or self.read_evidence("bound-start.json",index)):
+        # Once BOTH consented, an unreported local start may already be in flight:
+        # don't cut an active game via a stale end button/hotkey.
+        started=self.read_evidence("bound-start.json",index) if choice=="continue" or d.get("ranked_choice_ready") else None
+        if d.get("ranked_choice_ready") and started:
+            raise MatchError("next game already observed locally")
+        if choice=="continue" and (self.native_root_returned() or started):
             choice="end"
         self.auto_search=False
         self.lobby.series_choice(self.token,self.mid,self.ticket.request_id,index,choice)
@@ -632,11 +667,17 @@ class Bridge:
                 self.start_echo(self.details)
         if self.mid and self.state not in ("cancelled","expired","failed","complete","disputed") and (self.lan or self.state!="dispatched"):
             d=self.lobby.details(self.token,self.mid);self.details=d
+            d=Bridge.reconcile_ranked_wait_route(self,d)
             if d.get("ranked_return_pending") and d["state"]=="playing":
                 self.auto_search=False
                 self.state="connected";self.message="ranked_set_finished_return"
-                if self.native_root_returned():
+                if not d.get("ranked_return_own") and self.native_root_returned():
                     self.lobby.series_depart(self.token,self.mid,self.ticket.request_id,d["series_index"])
+                self.write_status();return
+            if d.get("ranked_choice_ready") and d["state"]=="playing" and self.native_root_returned():
+                self.auto_search=False;self.state="connected";self.message="ranked_set_finished_return"
+                self.lobby.series_depart(self.token,self.mid,self.ticket.request_id,d["series_index"])
+                self.details=self.lobby.details(self.token,self.mid)
                 self.write_status();return
             if d.get("ranked_choice_pending") and d["state"]=="playing":
                 self.auto_search=False;self.state="connected";self.message="ranked_choice_wait"

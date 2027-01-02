@@ -25,6 +25,8 @@ inline constexpr UiText ui_catalog[]={
     {L" 確定 ", L" settled ", L" 已确认 "},
     {L"0戦  0勝 0敗  --", L"0 games  0W 0L  --", L"0场  0胜 0负  --"},
     {L"A: 数字変更 / 数字キー・テンキー入力", L"A: change digit / keyboard input", L"A: 修改数字 / 键盘输入"},
+    {L"Ctrl+Shift+F6:再戦 / F7:終了", L"Ctrl+Shift+F6: Again / F7: End", L"Ctrl+Shift+F6:再战 / F7:结束"},
+    {L"Ctrl+Shift+F7:終了", L"Ctrl+Shift+F7: End set", L"Ctrl+Shift+F7:结束系列赛"},
     {L"Discord アカウント", L"Discord Account", L"Discord账户"},
     {L"F8：追加ウィンドウ表示切替", L"F8: Toggle SokuMatch overlay", L"F8: 切换附加窗口"},
     {L"IP・招待情報を含めず保存", L"Save without IP / invite info", L"保存时不含IP及邀请信息"},

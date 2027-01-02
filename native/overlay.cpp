@@ -16,6 +16,7 @@
 #include "status_snapshot.hpp"
 #include "render_health_win.hpp"
 #include "render_route.hpp"
+#include "ranked_choice_input.hpp"
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -35,6 +36,7 @@ MenuNavigation keys;
 DecimalEdges decimal_keys;
 MenuOwnership ownership;
 MenuRetry retry;
+RankedChoiceInput ranked_choice_input;
 std::uint64_t input_valid_frames=0,input_invalid_frames=0,menu_acquires=0;
 std::uint64_t unavailable_frames=0,unfocused_frames=0,held_frames=0;
 std::uint64_t unavailable_hooks=0,unavailable_end_slot=0,unavailable_window=0,unavailable_mode=0,end_scene_calls=0,f8_edges=0,f9_edges=0;
@@ -248,7 +250,10 @@ void demo_action(Hit hit){
 }
 
 struct IntegrationStatus {
-    bool friend_capable=false,ranked_test_environment=false;std::wstring friend_room,queue_ranked,queue_free;
+    bool friend_capable=false,ranked_test_environment=false;
+    bool ranked_choice_pending=false,ranked_choice_ready=false,ranked_return_pending=false;
+    std::wstring ranked_choice_ticket,ranked_choice_index,ranked_choice_own,ranked_choice_peer,ranked_choice_remaining,ranked_set_own,ranked_set_peer,ranked_return_remaining;
+    std::wstring friend_room,queue_ranked,queue_free;
     std::wstring rank_rating,rank_wins,rank_losses,rank_rate,settled_game,settled_result,settled_own,settled_peer,settled_delta,settled_rating,search_duration,delivery_pending;
     bool enabled=false,used=false,peer_accepted=false,continuous=false,auto_search=false,rearm_available=false,recovered=false;
     std::wstring avoid_repeat,auth_state,auth_profile,force_relay,notice,dashboard_status,auto_remaining,ping_limit,ping_policy,rank_window,detector,recovery,remaining,search_elapsed,approval_remaining,state,mode,mid,opponent,role,ping,jitter,loss,message,result,score_own,score_peer,rating_before,rating_after,rating_delta,rematch,route,transport,rec_delay,rec_rollback,quality,coordinator,updated_at,live_rtt,live_loss,recovery_count,last_issue,terminal_reason,candidate_count,result_confirmation_count,result_review_remaining,opponent_rating;
@@ -278,6 +283,13 @@ void refresh_integration(){
     auto read=[&](const wchar_t* k){auto i=snapshot.find(k);return i==snapshot.end()?std::wstring(L"-"):i->second;};
     integration.friend_capable=read(L"friend_capable")==L"1";integration.friend_room=read(L"friend_room");integration.avoid_repeat=read(L"avoid_repeat");integration.auth_state=read(L"auth_state");integration.auth_profile=read(L"auth_profile");integration.force_relay=read(L"force_relay");
     integration.ranked_test_environment=read(L"ranked_test_environment")==L"1";
+    integration.ranked_choice_pending=read(L"ranked_choice_pending")==L"1";
+    integration.ranked_choice_ready=read(L"ranked_choice_ready")==L"1";
+    integration.ranked_return_pending=read(L"ranked_return_pending")==L"1";
+    integration.ranked_choice_ticket=read(L"ranked_choice_ticket");integration.ranked_choice_index=read(L"ranked_choice_index");
+    integration.ranked_choice_own=read(L"ranked_choice_own");integration.ranked_choice_peer=read(L"ranked_choice_peer");
+    integration.ranked_choice_remaining=read(L"ranked_choice_remaining");integration.ranked_return_remaining=read(L"ranked_return_remaining");
+    integration.ranked_set_own=read(L"ranked_set_own");integration.ranked_set_peer=read(L"ranked_set_peer");
     integration.queue_ranked=read(L"queue_ranked");integration.queue_free=read(L"queue_free");
     integration.rank_rating=read(L"rank_rating");integration.rank_wins=read(L"rank_wins");integration.rank_losses=read(L"rank_losses");integration.rank_rate=read(L"rank_rate");
     integration.settled_game=read(L"settled_game");integration.settled_result=read(L"settled_result");integration.settled_own=read(L"settled_own");integration.settled_peer=read(L"settled_peer");integration.settled_delta=read(L"settled_delta");integration.settled_rating=read(L"settled_rating");integration.search_duration=read(L"search_duration");integration.delivery_pending=read(L"delivery_pending");
@@ -977,6 +989,27 @@ void sample_desync(){
     if(ok)ok=MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
     if(ok){published_id=id;published_state=state;}else DeleteFileW(tmp.c_str());
 }
+// Rendered trial-only actions, bound to the native dispatch and coordinator's
+// exact match/round. This never writes game memory or performs a native replay.
+RankedChoiceContext ranked_current_choice(){
+    auto& i=integration;
+    if(!i.enabled||!i.ranked_test_environment||!i.used||!status_fresh()||i.mode!=L"ranked"||i.state!=L"connected"||
+        i.ranked_return_pending||i.recovery==L"reporting"||i.terminal_reason==L"desync_reported")return {};
+    const auto id=ActiveConnectRequest();
+    if(id.empty()||std::wstring(id.begin(),id.end())!=i.ranked_choice_ticket)return {};
+    if(i.ranked_choice_pending==i.ranked_choice_ready||i.ranked_choice_remaining.empty()||
+        i.ranked_choice_remaining.size()>2||i.ranked_choice_remaining.find_first_not_of(L"0123456789")!=std::wstring::npos||
+        i.ranked_choice_remaining==L"0")return {};
+    if(i.ranked_choice_pending&&i.message!=L"ranked_choice_wait")return {};
+    if(i.ranked_choice_ready&&i.message!=L"ranked_choice_ready")return {};
+    RankedChoiceContext ctx{i.mid,i.ranked_choice_ticket,i.ranked_choice_index,i.ranked_choice_pending&&i.ranked_choice_own==L"none",true};
+    return ctx.valid()?ctx:RankedChoiceContext{};
+}
+std::wstring ranked_score_prefix(){
+    const auto& i=integration;
+    const auto score=[](const std::wstring& n){return n==L"0"||n==L"1"||n==L"2";};
+    return score(i.ranked_set_own)&&score(i.ranked_set_peer)?i.ranked_set_own+L" - "+i.ranked_set_peer+L" | ":L"";
+}
 void draw_hud(HDC dc){
     fill(dc,0,0,320,48,RGB(20,31,48));
     auto& i=integration;
@@ -1004,6 +1037,17 @@ void draw_hud(HDC dc){
     if(i.message==L"ranked_set_finished_return"&&status_fresh()){
         first=tr(L"セット終了");
         second=tr(L"メニューへ戻ってください");
+    }
+    if(i.ranked_test_environment&&status_fresh()&&i.mode==L"ranked"){
+        const auto ctx=ranked_current_choice();
+        if(ctx.valid()){
+            first=ranked_score_prefix()+tr(i.ranked_choice_ready?L"ゲーム側で再戦を選択":ctx.can_continue?L"再戦の選択待ち":L"相手の再戦承認待ち");
+            if(i.ranked_choice_remaining.size()<=2)first+=L" "+i.ranked_choice_remaining+L"s";
+            second=ctx.can_continue?tr(L"Ctrl+Shift+F6:再戦 / F7:終了"):tr(L"Ctrl+Shift+F7:終了");
+        }else if(i.ranked_return_pending){
+            first=ranked_score_prefix()+tr(L"セット終了");
+            second=tr(L"メニューへ戻ってください");
+        }
     }
     label(dc,6,0,314,24,first.c_str());label(dc,6,24,314,48,second.c_str(),RGB(167,203,230));
 }
@@ -1142,7 +1186,7 @@ bool slot_owned(void** slot,void* callback){
     return slot&&get(reinterpret_cast<std::uintptr_t>(slot),current)&&current==callback;
 }
 void select_overlay_device(IDirect3DDevice9* dev){
-    if(dev!=overlay_device){overlay_device=dev;render_route.reset();native_fallback.reset();native_capture_pending=false;render_mode=RenderMode::unknown;last_panel_render=0;}
+    if(dev!=overlay_device){ranked_choice_input.reset();overlay_device=dev;render_route.reset();native_fallback.reset();native_capture_pending=false;render_mode=RenderMode::unknown;last_panel_render=0;}
 }
 bool menu_available(bool record=false){
     const bool hooks=hooks_ready&&MenuHooksIntact();
@@ -1266,6 +1310,7 @@ HRESULT WINAPI end_scene(IDirect3DDevice9* dev){
     static HRESULT last_device=S_FALSE;
     if(last_device!=cooperative){last_device=cooperative;note(L"device-status.txt",cooperative==D3D_OK?"ready":cooperative==D3DERR_DEVICENOTRESET?"not_reset":"lost_or_unavailable");}
     if(cooperative!=D3D_OK){
+        ranked_choice_input.reset();
         render_route.invalidate();render_mode=RenderMode::unknown;last_panel_render=0;ownership.rendered(false);keys.reset();
         was_f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0;was_f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
         mark(RenderStage::original);const auto result=call_original_end(dev);mark(RenderStage::complete);return result;
@@ -1292,6 +1337,7 @@ HRESULT WINAPI end_scene(IDirect3DDevice9* dev){
         // let a failed renderer retain exclusive ownership indefinitely.
         ownership.rendered(false);keys.reset();
     }
+    bool ranked_hud_drawn=false;
     if(!here&&drawable_now&&game_hwnd&&IsWindow(game_hwnd)&&in_network_battle()&&GetForegroundWindow()==GetAncestor(game_hwnd,GA_ROOT)){
         if(f8&&!was_f8)battle_hud=!battle_hud;
         refresh_integration();
@@ -1300,13 +1346,22 @@ HRESULT WINAPI end_scene(IDirect3DDevice9* dev){
         if(battle_hud||recovery||ranked_prompt){
             D3DVIEWPORT9 vp{};
             if(integration.enabled&&(recovery||integration.state==L"connected"||integration.state==L"dispatched")&&SUCCEEDED(dev->GetViewport(&vp))&&vp.X==0&&vp.Y==0&&vp.Width&&vp.Height){
-                float w=vp.Width*320.0f/640.0f,h=vp.Height*48.0f/480.0f;render(dev,vp.Width-w-8.0f*vp.Width/640.0f,vp.Height*85.0f/480.0f,w,h,true);
+                float w=vp.Width*320.0f/640.0f,h=vp.Height*48.0f/480.0f;
+                ranked_hud_drawn=render(dev,vp.Width-w-8.0f*vp.Width/640.0f,vp.Height*85.0f/480.0f,w,h,true)&&ranked_prompt;
             }
         }
     }
     mark(RenderStage::original);
     const auto result=call_original_end(dev);
     if(FAILED(result)){render_route.invalidate();last_panel_render=0;ownership.rendered(false);}
+    const bool choice_visible=SUCCEEDED(result)&&ranked_hud_drawn&&menu_focused()&&in_network_battle();
+    const auto choice_context=choice_visible?ranked_current_choice():RankedChoiceContext{};
+    if(choice_context.valid()){
+        const bool modifiers=(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_SHIFT)&0x8000)&&!(GetAsyncKeyState(VK_MENU)&0x8000);
+        const auto action=ranked_choice_input.sample(choice_context,choice_visible,modifiers,(GetAsyncKeyState(VK_F6)&0x8000)!=0,(GetAsyncKeyState(VK_F7)&0x8000)!=0,GetTickCount64());
+        const auto command=ranked_choice_command(action,choice_context);
+        if(!command.empty())send_integration(command.c_str(),choice_context.match);
+    }else ranked_choice_input.reset();
     // Manual F9 only; capture the game backbuffer after EndScene, before
     // Present. Never capture the desktop, background windows, or battles.
     if(SUCCEEDED(result)&&focused&&f9&&!was_f9&&menu_focused()&&query_render_mode(dev)==RenderMode::windowed){
@@ -1482,7 +1537,7 @@ void AttachSharedDevice(){
 }
 void ConfirmMenuHooksInstalled(){hooks_ready=true;}
 void BeginMenuRoot(bool new_session){
-    native_fallback.reset();native_capture_pending=false;
+    ranked_choice_input.reset();native_fallback.reset();native_capture_pending=false;
     if(render_route.route()==RenderRoute::native_menu)render_route.invalidate();
     if(new_session)rank_preferred=true;
     panel.leave();keys.reset();decimal_keys.reset();focus.synchronize({},L"");

@@ -587,7 +587,9 @@ class Launcher:
             state=p["Integration"]["state"];status=p["Integration"]["rematch"]
             if action.startswith("ranked_choice_"):
                 if not RANKED_TEST_MODE or not expected_match or p.get("Integration","match_id",fallback="")!=expected_match:return
-                if p.get("Integration","ranked_choice_pending",fallback="0")!="1" or p.get("Integration","coordinator",fallback="")!="ready":return
+                pending=p.get("Integration","ranked_choice_pending",fallback="0")=="1"
+                ready=p.get("Integration","ranked_choice_ready",fallback="0")=="1"
+                if not (pending or (ready and action.startswith("ranked_choice_end_"))) or p.get("Integration","coordinator",fallback="")!="ready":return
                 if not -2<=time.time()-p.getint("Integration","updated_at",fallback=0)<=10:return
                 if action.rsplit("_",1)[1]!=p.get("Integration","ranked_choice_index",fallback=""):return
             eligible=state=="complete" or (state=="disputed" and p.get("Integration","terminal_reason",fallback="") in ("desync_reported","game_interrupted"))
@@ -1128,14 +1130,16 @@ class Launcher:
                 self.ranked_continue.state(["disabled" if p.get("Integration","ranked_choice_own",fallback="none")=="continue" else "!disabled"])
                 self.ranked_end.state(["!disabled"])
                 if not self.ranked_choice_frame.winfo_ismapped():self.ranked_choice_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
-            elif RANKED_TEST_MODE and coord=="ready" and p.get("Integration","ranked_choice_ready",fallback="0")=="1":
-                self.ranked_choice_context=None
-                self.ranked_choice_text.set("双方が同意しました。ゲーム側で再戦を選択できます。")
-                self.ranked_continue.state(["disabled"]);self.ranked_end.state(["disabled"])
+            elif RANKED_TEST_MODE and coord=="ready" and p.get("Integration","ranked_choice_ready",fallback="0")=="1" and index in (1,2) and mid!="-":
+                self.ranked_choice_context=(mid,index)
+                self.ranked_choice_text.set(f"双方が同意しました。残り {p.get('Integration','ranked_choice_remaining',fallback='-')} 秒以内にゲーム側で再戦を選択してください。\n開始前ならここで終了できます。")
+                self.ranked_continue.state(["disabled"]);self.ranked_end.state(["!disabled"])
                 if not self.ranked_choice_frame.winfo_ismapped():self.ranked_choice_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
             elif return_pending:
                 self.ranked_choice_context=None
-                self.ranked_choice_text.set("セット終了。ゲームのネット対戦メニューへ戻ってください。")
+                own="復帰済み" if p.get("Integration","ranked_return_own",fallback="0")=="1" else "未確認"
+                peer="復帰済み" if p.get("Integration","ranked_return_peer",fallback="0")=="1" else "未確認"
+                self.ranked_choice_text.set(f"セット終了 {p.get('Integration','ranked_set_own',fallback='-')} - {p.get('Integration','ranked_set_peer',fallback='-')} ｜ 自分：{own} ／ 相手：{peer}\nネット対戦メニューへ戻ってください。残り {p.get('Integration','ranked_return_remaining',fallback='-')} 秒")
                 self.ranked_continue.state(["disabled"]);self.ranked_end.state(["disabled"])
                 if not self.ranked_choice_frame.winfo_ismapped():self.ranked_choice_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
             elif RANKED_TEST_MODE:
