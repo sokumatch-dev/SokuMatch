@@ -20,8 +20,21 @@ class NetworkSettings:
             if type(getattr(self,name)) is not bool:
                 raise ValueError(f"{name}: bool required")
 
+def extended_path(path, *, windows=None):
+    """Absolute Win32 extended-length path for local file I/O; journal paths remain ordinary."""
+    if windows is None:windows=os.name=="nt"
+    if not windows:return Path(path)
+    import ntpath
+    value=ntpath.abspath(os.fspath(path))
+    prefix="\\\\?\\"
+    if value.startswith(prefix):return Path(value) if os.name=="nt" else value
+    if value.startswith("\\\\"):value=prefix+"UNC\\"+value[2:]
+    elif ntpath.isabs(value) and ntpath.splitdrive(value)[0]:value=prefix+value
+    else:raise ValueError("Absolute Windows path required")
+    return Path(value) if os.name=="nt" else value
+
 def atomic_write(path, data):
-    path = Path(path)
+    path = extended_path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     fd,tmp = tempfile.mkstemp(dir=path.parent,prefix=".sokurank-")
     try:

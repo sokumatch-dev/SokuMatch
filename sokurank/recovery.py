@@ -1,14 +1,14 @@
 """Local startup / exit diagnostics. Never store authentication tokens or replay commands."""
 import configparser, json, os, re, time
 from pathlib import Path
-from .settings import atomic_write
+from .settings import atomic_write,extended_path
 
 READY=b"giuroll=0.6.18\ninitialized=1\n"
 ACTIVE={"offered","approval","ready","dispatching","dispatched","connected","host_auto_wait","host_confirm","probing","waiting"}
 EXIT_CODES={0xC0000005:"access_violation",0xC0000409:"stack_or_fastfail",0xC000001D:"illegal_instruction",0xC0000135:"dependency_missing",0xC000007B:"invalid_image",0xC0000142:"dll_init_failed",0xC000013A:"control_c_or_console_close",0xC0000374:"heap_corruption",0xC00000FD:"stack_overflow"}
 
 def read_small(path,limit=65536):
-    with Path(path).open("rb") as f:b=f.read(limit+1)
+    with extended_path(path).open("rb") as f:b=f.read(limit+1)
     if len(b)>limit:raise ValueError("diagnostic file too large")
     return b
 

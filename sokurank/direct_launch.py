@@ -3,7 +3,7 @@ import hashlib,os,uuid,shutil,subprocess,re,tempfile,struct,stat
 from pathlib import Path,PureWindowsPath
 from .standalone import validate_game,GIUROLL_SHA256,VENDOR,digest
 from .giuroll_live import select,allowed_hashes
-from .settings import atomic_write,render_ini
+from .settings import atomic_write,render_ini,extended_path
 from .recovery import read_json,write_json
 from .swrstoys import checked,checked_relative,pe_x86,module_ini,name_is_giuroll,path_key,winmm_candidate,EXTRA_PROXIES
 
@@ -33,7 +33,8 @@ def assert_game_stopped():
 def _new_file(path,data):
     """Publish without replacing an existing file; on NTFS an exclusive hardlink."""
     path=Path(path);checked(path.parent)
-    fd,tmp=tempfile.mkstemp(prefix=".sokurank-direct-",dir=path.parent)
+    path=extended_path(path)
+    fd,tmp=tempfile.mkstemp(prefix=".sr-",dir=path.parent)
     try:
         with os.fdopen(fd,"wb") as f:f.write(data);f.flush();os.fsync(f.fileno())
         os.link(tmp,path)

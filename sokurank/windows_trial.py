@@ -128,8 +128,8 @@ def _menu_discovery(folder):
                 item={"source":"stock_selected_keymap"}
                 if values.get("gate") in ("not_observed","menu_hook","end_scene_slot","window_not_visible","render_callback","render_mode","ready"):
                     item["gate"]=values["gate"]
-                if values.get("route") in ("none","end_scene","present"):item["route"]=values["route"]
-                for key in ("valid_frames","invalid_frames","acquisitions","unavailable_frames","unfocused_frames","held_frames","unavailable_hooks","unavailable_end_slot","unavailable_window","unavailable_mode","end_scene_calls","f8_edges","f9_edges","present_calls","present_fallback_calls","present_probe_failures"):
+                if values.get("route") in ("none","end_scene","present","native_menu"):item["route"]=values["route"]
+                for key in ("valid_frames","invalid_frames","acquisitions","unavailable_frames","unfocused_frames","held_frames","unavailable_hooks","unavailable_end_slot","unavailable_window","unavailable_mode","end_scene_calls","f8_edges","f9_edges","present_calls","present_fallback_calls","present_probe_failures","native_render_calls","native_probe_failures","native_draw_calls","native_capture_calls"):
                     v=values.get(key, "")
                     if v.isascii() and v.isdigit() and len(v)<=10:item[key]=_bounded_int(int(v))
                 result["menu-acquisition-status"]=item
@@ -153,13 +153,9 @@ def session_evidence(session):
     conf=conf if isinstance(conf,list) else []
     loaded=sum(m.get("loaded") is True for m in conf if isinstance(m,dict))
     def known_mod(name):
-        flags=[m.get("loaded") for m in conf if isinstance(m,dict) and isinstance(m.get("key"),str)
-               and m["key"].casefold()==name.casefold()]
-        if not mods:return "unobserved"
-        if not flags:return "not_registered"
-        if any(v is True for v in flags):return "loaded"
-        if all(v is False for v in flags):return "not_loaded"
-        return "unobserved"
+        observed=mods.get("known_mods")
+        if not isinstance(observed,dict):return "unobserved"
+        return _enum(observed.get(name),("loaded","not_loaded","not_registered"))
     exit_data=d.get("exit") if isinstance(d.get("exit"),dict) else {}
     from .recovery import EXIT_CODES
     try:wr=windowresizer_registered(session)

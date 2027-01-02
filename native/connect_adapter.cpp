@@ -227,7 +227,14 @@ int __fastcall render_menu(void* menu,void*){
     const bool root=MenuHooksIntact()&&ui_root(menu);
     if(root){observe_root(menu,true);AttachSharedDevice();}
     observe_diagnostic();
-    if(root&&SuppressNativeMenuRender()&&MenuHooksIntact())return 0;
+    if(root){
+        // The verified root callback runs inside the game's scene. The fallback
+        // owns this frame only after its draw actually succeeds.
+        const bool drawn=DrawNativeMenuFallback();
+        const int result=(drawn||(SuppressNativeMenuRender()&&MenuHooksIntact()))?0:original_render(menu);
+        CaptureNativeMenuFallback();
+        return result;
+    }
     return original_render(menu);
 }
 bool InstallConnectAdapter(const std::wstring& session_dir){

@@ -9,7 +9,7 @@ import json
 import re
 from pathlib import Path
 from . import modloader as ml
-from .settings import atomic_write
+from .settings import atomic_write,extended_path
 from .recovery import write_json
 from .swrstoys import checked
 
@@ -33,7 +33,9 @@ def backup(session, name, raw):
 
 def archive(session, name, raw):
     if raw is not None:
-        backup(session, name + "-" + digest(raw) + ".retained", raw)
+        # Shorter name reduces path length. backup() verifies complete bytes;
+        # a collision fails closed, never overwrites either archived value.
+        backup(session, name + "-" + digest(raw)[:24] + ".retained", raw)
 
 def paths(root, record):
     ident = record.get("id")
@@ -201,11 +203,11 @@ def restore(session, root, record, *, stopped, resolve_conflict=None):
     if current_ini != prior_ini:
         if prior_ini is None:
             # No original INI: only remove the archived generated file.
-            ini.unlink()
+            extended_path(ini).unlink()
         else:
             atomic_write(ini, prior_ini)
     if own_marker:
-        marker.unlink()
+        extended_path(marker).unlink()
     if (ml.snapshot(cfg), ml.snapshot(ini)) != (original, prior_ini):
         raise ValueError("SokuModLoader設定復元検証に失敗しました")
     # Record successful restoration while the lock is still owned; a crash
@@ -214,4 +216,4 @@ def restore(session, root, record, *, stopped, resolve_conflict=None):
     journal(session,record)
     if ml.bounded(lock)!=owner or (ml.snapshot(cfg),ml.snapshot(ini))!=(original,prior_ini):
         raise ValueError("復旧完了確認中に設定が変更されました。")
-    lock.unlink()
+    extended_path(lock).unlink()

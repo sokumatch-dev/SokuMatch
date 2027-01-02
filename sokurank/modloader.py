@@ -7,6 +7,7 @@ import stat
 from pathlib import Path, PureWindowsPath
 from .swrstoys import checked, pe_x86, name_is_giuroll, sha, winmm_candidate, EXTRA_PROXIES
 from .recovery import read_small
+from .settings import extended_path
 
 LIMIT = 128 * 1024
 MAX_MODULES = 64
@@ -23,11 +24,12 @@ def entry(root, name):
     return matches[0] if matches else Path(root) / name
 
 def present(path):
+    path=extended_path(path)
     return path.exists() or path.is_symlink()
 
 def bounded(path):
     p = checked(path)
-    st = p.stat()
+    st = extended_path(p).stat()
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
         raise ValueError("MOD設定ファイルは通常の単一リンクファイルが必要です: " + p.name)
     return read_small(p, LIMIT)
