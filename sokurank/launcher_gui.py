@@ -1138,7 +1138,8 @@ class Launcher:
                 self.ranked_choice_text.set("セット終了。ゲームのネット対戦メニューへ戻ってください。")
                 self.ranked_continue.state(["disabled"]);self.ranked_end.state(["disabled"])
                 if not self.ranked_choice_frame.winfo_ismapped():self.ranked_choice_frame.pack(anchor="w",fill="x",before=self.next_button,pady=4)
-            else:
+            elif RANKED_TEST_MODE:
+                # Local/demo and ordinary modes must not operate the ranked-only panel.
                 self.ranked_choice_context=None;self.ranked_choice_frame.pack_forget()
             if self.restart_mid and (mid!=self.restart_mid or rematch!="restart"):self.restart_mid=None
             if reason in ("desync_reported","game_interrupted") or stage=="reporting" or stage=="waiting_peer_session":
